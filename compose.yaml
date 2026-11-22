@@ -34,7 +34,7 @@ services:
   #   docker compose run --rm nba-ingest python -m collectors.nba_collector --seasons 2026-27
   nba-ingest:
     build: python-service
-    profiles: ["ingest"]
+    profiles: [ "ingest" ]
     env_file:
       - project.env
     volumes:
@@ -51,7 +51,7 @@ services:
     env_file:
       - project.env
     environment:
-      PYTHONUNBUFFERED: "1"  # print logs immediately
+      PYTHONUNBUFFERED: "1" # print logs immediately
       # NBA_SYNC_HOUR_UTC: "18"
     volumes:
       - ./python-service:/app
@@ -69,3 +69,14 @@ services:
     volumes:
       - ./database-migrations:/flyway/db/migration
     command: -connectRetries=60 -baselineOnMigrate=true migrate
+
+  ml:
+    build: ml-service
+    profiles: [ "ml" ] # so it doesn't start with docker compose up
+    env_file: project.env
+    volumes:
+      - ./ml-service:/app
+    depends_on:
+      - database
+    mem_limit: 1500m
+    command: python -m ml.explore
