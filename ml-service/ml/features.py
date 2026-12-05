@@ -35,8 +35,76 @@ def add_rolling_features(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-# TODO 2: add_season_features(df), season average so far (pts_season, ...)
+# each stat's average over the player's earlier games this season (pts_season, ...)
+# NaN on the first game of a season, so last season's numbers never leak in
+def add_season_features(df: pd.DataFrame) -> pd.DataFrame:
+    # shift(1) within player + season: the first game of each season gets NaN
+    by_season = df.groupby(["player_id", "season"], observed=True)
+    prev = by_season[STATS].shift(1)
 
-# TODO 3: rest_days, days since the player's previous game, capped at 10
+    # expanding() = a window that grows over every earlier row in the group
+    season_avg = prev.groupby([df["player_id"], df["season"]], observed=True).expanding().mean()
+    # drop the player_id and season index levels, sort_index puts rows back in df's order
+    season_avg = season_avg.reset_index(level=[0, 1], drop=True).sort_index()
 
-# TODO 4: main block
+    df[[f"{s}_season" for s in STATS]] = season_avg.astype("float32")
+    return df
+
+
+# days since the player's previous game, capped at 10 (a long break is just "rested")
+# NaN on the player's first game, so float32 instead of an int type
+def add_rest_days(df: pd.DataFrame) -> pd.DataFrame:
+    df["rest_days"] = df.groupby("player_id")["game_date"].diff().dt.days.clip(upper=10).astype("float32")
+    return df
+
+
+# how many games back the opponent's defense averages look
+OPP_WINDOW = 10
+
+
+# what tonight's opponent has allowed per game over its previous 10 games (opp_pts_allowed, ...)
+# NaN until the defending team has 3 earlier games
+def add_opponent_features(df: pd.DataFrame) -> pd.DataFrame:
+    # one row per defending team per game: the stats of every player who faced it, summed
+    # groupby sorts by team then date, so each team's games are in date order for the rolling below
+    allowed = df.groupby(["opponent_id", "game_date"])[STATS].sum().reset_index()
+
+    # same pattern as add_rolling_features: shift within the team, then group again before rolling
+    by_team = allowed.groupby("opponent_id")
+    prev = by_team[STATS].shift(1)
+    rolled = prev.groupby(allowed["opponent_id"]).rolling(OPP_WINDOW, min_periods=3).mean()
+    rolled = rolled.reset_index(level=0, drop=True)
+
+    opp_cols = [f"opp_{s}_allowed" for s in STATS]
+    allowed[opp_cols] = rolled.astype("float32")
+
+    # attach to every player who faced that team on that date
+    # only the key + new columns, otherwise the summed pts etc. would clash with the player's own (pts_x / pts_y)
+    # merge returns a new frame, how="left" keeps every player row in the same order
+    n = len(df)
+    df = df.merge(allowed[["opponent_id", "game_date", *opp_cols]], on=["opponent_id", "game_date"], how="left")
+    assert len(df) == n, "opponent merge duplicated rows"
+    return df
+
+
+# loads the games and adds every feature
+def build_features() -> pd.DataFrame:
+    df = load_player_games()
+    df = add_rolling_features(df)
+    df = add_season_features(df)
+    df = add_rest_days(df)
+    df = add_opponent_features(df)
+    return df
+
+
+if __name__ == "__main__":
+    df = build_features()
+    lebron = df["player_id"] == 2544
+
+    # check by hand: pts_last5 / pts_season must not include the row's own pts
+    print(df.loc[lebron, ["game_date", "pts", "pts_last5", "pts_season", "min_last5", "rest_days"]].tail(5))
+
+    # opp_pts_allowed should be ~110-120 (a team's points allowed per game), ~10-20 means the grouping is off
+    print(df.loc[lebron, ["game_date", "opponent_id", "pts", "opp_pts_allowed", "opp_reb_allowed"]].tail(5))
+
+    print(f"{df.memory_usage(deep=True).sum() / 1e6:.0f} MB")

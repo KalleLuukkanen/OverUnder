@@ -3,3 +3,4 @@ dist/
 project.env
 .env
 *.local
+__pycache__/
