@@ -19,7 +19,7 @@ const getOne = async (req: Request, res: Response) => {
     return res.status(200).json(game);
 };
 
-// all today's and tomorrow's games
+// all games of the next two days that have games
 const getUpcomingGames = async (req: Request, res: Response) => {
     const games = await nbaGamesRepository.getUpcomingGames();
     return res.status(200).json(games);

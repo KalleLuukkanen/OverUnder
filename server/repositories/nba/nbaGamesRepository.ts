@@ -38,12 +38,18 @@ const getOne = async (game_id: string) => {
     return result[0];
 };
 
-// all today's and tomorrow's games
+// all games of the next two days that have games, starting today
+// (no games today or tomorrow, e.g. around the NBA Cup -> the two next game days instead)
 // note: game_date is the US (Eastern) date, so a game on the 14th tips off on the night of the 14th/15th in Finland
 const getUpcomingGames = async () => {
     const result = await sql`
         ${gamesWithTeams()}
-        WHERE g.game_date BETWEEN current_date AND current_date + 1
+        WHERE g.game_date IN (
+            SELECT DISTINCT game_date FROM nba_game
+            WHERE game_date >= current_date
+            ORDER BY game_date
+            LIMIT 2
+        )
         ORDER BY g.game_date, g.start_time;
     `;
     return result;

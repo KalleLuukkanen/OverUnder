@@ -9,7 +9,7 @@ const getSeasons = () =>
 const getOne = (gameId: string) =>
     get<NbaGame>(`/api/nba/games/${gameId}`);
 
-// all today's and tomorrow's games
+// all games of the next two days that have games
 const getUpcomingGames = () =>
     get<NbaGame[]>("/api/nba/games/upcoming");
 

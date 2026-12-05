@@ -31,7 +31,7 @@ const dayLabel = (date: string) => {
     return new Date(y, m - 1, d).toLocaleDateString("fi-FI");
 };
 
-// today's and tomorrow's games; members also see their watchlist, and games with a watched team or player are marked
+// the games of the next two game days; members also see their watchlist, and games with a watched team or player are marked
 function NBAInfo() {
 
     // the watchlist is extra: if it fails, the games are still shown
