@@ -12,13 +12,32 @@ from ml.data import STATS, load_player_games
 # how many previous games the rolling averages look back
 WINDOWS = [5, 10, 20]
 
+# combo props are sums of box score stats, they get their own features and models like any stat
+COMBOS = {
+    "pra": ["pts", "reb", "ast"],
+    "pr": ["pts", "reb"],
+    "pa": ["pts", "ast"],
+    "ra": ["reb", "ast"],
+    "stocks": ["stl", "blk"],
+}
+
+# every stat that gets rolling / season / opponent features: the box score stats + the combos
+FEATURE_STATS = STATS + list(COMBOS)
+
+
+# adds the combo columns (pra = pts + reb + ast, ...) as if they were box score stats
+def add_combos(df: pd.DataFrame) -> pd.DataFrame:
+    for name, parts in COMBOS.items():
+        df[name] = df[parts].sum(axis=1).astype("int16")
+    return df
+
 
 # averages of each stat and minutes over the player's previous 5, 10 and 20 games
 # NaN until the player has 3 earlier games
 def add_rolling_features(df: pd.DataFrame) -> pd.DataFrame:
     by_player = df.groupby("player_id")
     # shift(1) within each player: every row sees the previous game's numbers, never its own
-    prev = by_player[STATS].shift(1)
+    prev = by_player[FEATURE_STATS].shift(1)
     prev_min = by_player["minutes"].shift(1)
 
     for w in WINDOWS:
@@ -26,7 +45,7 @@ def add_rolling_features(df: pd.DataFrame) -> pd.DataFrame:
         # groupby().rolling() puts player_id in the index, reset_index drops it so rows line up with df
         rolled = prev.groupby(df["player_id"]).rolling(w, min_periods=3).mean()
         rolled = rolled.reset_index(level=0, drop=True)
-        df[[f"{s}_last{w}" for s in STATS]] = rolled.astype("float32")
+        df[[f"{s}_last{w}" for s in FEATURE_STATS]] = rolled.astype("float32")
 
         rolled_min = prev_min.groupby(df["player_id"]).rolling(w, min_periods=3).mean()
         rolled_min = rolled_min.reset_index(level=0, drop=True)
@@ -40,14 +59,14 @@ def add_rolling_features(df: pd.DataFrame) -> pd.DataFrame:
 def add_season_features(df: pd.DataFrame) -> pd.DataFrame:
     # shift(1) within player + season: the first game of each season gets NaN
     by_season = df.groupby(["player_id", "season"], observed=True)
-    prev = by_season[STATS].shift(1)
+    prev = by_season[FEATURE_STATS].shift(1)
 
     # expanding() = a window that grows over every earlier row in the group
     season_avg = prev.groupby([df["player_id"], df["season"]], observed=True).expanding().mean()
     # drop the player_id and season index levels, sort_index puts rows back in df's order
     season_avg = season_avg.reset_index(level=[0, 1], drop=True).sort_index()
 
-    df[[f"{s}_season" for s in STATS]] = season_avg.astype("float32")
+    df[[f"{s}_season" for s in FEATURE_STATS]] = season_avg.astype("float32")
     return df
 
 
@@ -67,15 +86,15 @@ OPP_WINDOW = 10
 def add_opponent_features(df: pd.DataFrame) -> pd.DataFrame:
     # one row per defending team per game: the stats of every player who faced it, summed
     # groupby sorts by team then date, so each team's games are in date order for the rolling below
-    allowed = df.groupby(["opponent_id", "game_date"])[STATS].sum().reset_index()
+    allowed = df.groupby(["opponent_id", "game_date"])[FEATURE_STATS].sum().reset_index()
 
     # same pattern as add_rolling_features: shift within the team, then group again before rolling
     by_team = allowed.groupby("opponent_id")
-    prev = by_team[STATS].shift(1)
+    prev = by_team[FEATURE_STATS].shift(1)
     rolled = prev.groupby(allowed["opponent_id"]).rolling(OPP_WINDOW, min_periods=3).mean()
     rolled = rolled.reset_index(level=0, drop=True)
 
-    opp_cols = [f"opp_{s}_allowed" for s in STATS]
+    opp_cols = [f"opp_{s}_allowed" for s in FEATURE_STATS]
     allowed[opp_cols] = rolled.astype("float32")
 
     # attach to every player who faced that team on that date
@@ -90,6 +109,7 @@ def add_opponent_features(df: pd.DataFrame) -> pd.DataFrame:
 # loads the games and adds every feature
 def build_features() -> pd.DataFrame:
     df = load_player_games()
+    df = add_combos(df)
     df = add_rolling_features(df)
     df = add_season_features(df)
     df = add_rest_days(df)

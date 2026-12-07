@@ -1,0 +1,95 @@
+"""
+Step 4: one LightGBM model per stat (combos included), scored against the season average.
+Saves the models to ml-service/models/{stat}.txt for the API later.
+
+    python -m ml.train
+"""
+
+from pathlib import Path
+
+import lightgbm as lgb
+import pandas as pd
+
+from ml.baseline import mae, split
+from ml.features import COMBOS, FEATURE_STATS, WINDOWS, build_features
+
+# the stats a model is trained for: the usual prop markets + every combo
+TARGETS = ["pts", "reb", "ast", "fg3m", "stl", "blk", "tov", *COMBOS]
+
+# step 3 showed recent seasons train better than all of them (the game has changed too much)
+TRAIN_FROM = "2018-19"
+
+MODEL_DIR = Path(__file__).resolve().parent.parent / "models"
+
+# every model gets every feature: a tree picks what helps by itself,
+# e.g. fga_last10 can help pts and opp_reb_allowed can help pra
+FEATURES = [
+    *[f"{s}_last{w}" for s in FEATURE_STATS for w in WINDOWS],
+    *[f"{s}_season" for s in FEATURE_STATS],
+    *[f"opp_{s}_allowed" for s in FEATURE_STATS],
+    *[f"min_last{w}" for w in WINDOWS],
+    "rest_days",
+    "is_home",
+]
+
+# LightGBM settings, sensible defaults for ~100k rows
+PARAMS = {
+    "objective": "regression",  # aim at the average outcome (squared error), same as Ridge
+    "learning_rate": 0.05,      # how much each new tree corrects the earlier ones, small = careful
+    "num_leaves": 31,           # how detailed one tree can get
+    "min_data_in_leaf": 200,    # a rule must cover at least 200 games, stops it memorizing flukes
+    "feature_fraction": 0.8,    # each tree sees a random 80% of the features...
+    "bagging_fraction": 0.8,    # ...and a random 80% of the rows, so the trees don't all learn the same thing
+    "bagging_freq": 1,
+    "num_threads": 4,
+    "verbose": -1,
+}
+
+
+# trains one model: adds trees until the valid score stops improving (early stopping)
+def train_one(train: pd.DataFrame, valid: pd.DataFrame, target: str) -> lgb.Booster:
+    dtrain = lgb.Dataset(train[FEATURES], train[target])
+    dvalid = lgb.Dataset(valid[FEATURES], valid[target], reference=dtrain)
+    return lgb.train(
+        PARAMS,
+        dtrain,
+        num_boost_round=2000,  # upper limit, early stopping ends it much sooner
+        valid_sets=[dvalid],
+        # stop when 50 trees in a row didn't improve valid, keep the best round
+        callbacks=[lgb.early_stopping(50, verbose=False)],
+    )
+
+
+if __name__ == "__main__":
+    df = build_features()
+    train, valid, _ = split(df)  # test stays untouched
+    train = train[train["season"].astype(str) >= TRAIN_FROM]
+    del df  # the full frame isn't needed anymore, frees memory for training
+    print(f"train {len(train)}  valid {len(valid)}  features {len(FEATURES)}")
+
+    MODEL_DIR.mkdir(exist_ok=True)
+    rows = []
+    for t in TARGETS:
+        model = train_one(train, valid, t)
+        model.save_model(MODEL_DIR / f"{t}.txt", num_iteration=model.best_iteration)
+
+        # scored on rows with a season average, so both are graded on the same games
+        va = valid[valid[f"{t}_season"].notna()]
+        pred = model.predict(va[FEATURES], num_iteration=model.best_iteration)
+        rows.append({
+            "target": t,
+            "lgbm": mae(va[t], pred),
+            "season_avg": mae(va[t], va[f"{t}_season"]),
+            "trees": model.best_iteration,
+        })
+
+        # which features the pts model leaned on most (gain = how much they improved the fit)
+        if t == "pts":
+            gain = pd.Series(model.feature_importance("gain"), index=FEATURES)
+            print("\npts top features:")
+            print((gain / gain.sum()).sort_values(ascending=False).head(10).round(3))
+
+    result = pd.DataFrame(rows)
+    result["gain"] = result["season_avg"] - result["lgbm"]  # positive = model beats the average
+    print()
+    print(result.round(3))

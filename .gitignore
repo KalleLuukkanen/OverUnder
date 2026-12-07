@@ -4,3 +4,6 @@ project.env
 .env
 *.local
 __pycache__/
+
+# trained ML models, rebuilt with python -m ml.train
+ml-service/models/
