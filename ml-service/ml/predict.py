@@ -6,6 +6,7 @@ as in training fills it in. Every feature uses shift(1), so that row sees exactl
     python -m ml.predict   # prints a few players' next games and features to check by hand
 """
 
+import psycopg
 import pandas as pd
 
 from ml.data import read_sql, load_player_games
@@ -27,6 +28,28 @@ UPCOMING_SQL = """
     WHERE g.game_date >= current_date AND g.home_score IS NULL
     ORDER BY p.id, g.game_date, g.start_time
 """
+
+
+# is the data up to date: games played at least 2 days ago (within 30 days) that have no box score yet
+# yesterday's games are allowed to be missing, the daily sync may not have run yet
+# and the newest date that has box scores, for the message
+FRESHNESS_SQL = """
+    SELECT
+        (SELECT count(*) FROM nba_game g
+            WHERE g.game_date BETWEEN current_date - 30 AND current_date - 2
+                AND NOT EXISTS (SELECT 1 FROM nba_player_game pg WHERE pg.game_id = g.id)) AS missing,
+        (SELECT max(g.game_date) FROM nba_game g
+            WHERE g.game_date >= current_date - 400
+                AND EXISTS (SELECT 1 FROM nba_player_game pg WHERE pg.game_id = g.id)) AS latest
+"""
+
+
+# how many recent games are missing their box scores, and the newest box score date (None if none)
+# with games missing the features are wrong without any error: too many rest days, old averages
+def data_freshness() -> dict:
+    with psycopg.connect() as conn:
+        missing, latest = conn.execute(FRESHNESS_SQL).fetchone()
+    return {"missing_games": missing, "latest_box_score": latest}
 
 
 # one row per player with an upcoming game: the game's info + every model input, player_id as the index
@@ -55,6 +78,7 @@ def next_game_features() -> pd.DataFrame:
 
 
 if __name__ == "__main__":
+    print(data_freshness())
     table = next_game_features()
     print(f"{len(table)} players with an upcoming game")
     # LeBron and a few others: pts_last10 / pts_season should look like their real numbers

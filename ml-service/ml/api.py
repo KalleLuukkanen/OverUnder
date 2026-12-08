@@ -17,7 +17,7 @@ from fastapi import FastAPI, HTTPException, Query
 from scipy.stats import nbinom
 
 from ml.evaluate import ALPHAS_FILE, nbinom_params
-from ml.predict import next_game_features
+from ml.predict import data_freshness, next_game_features
 from ml.train import FEATURES, MODEL_DIR, MODEL_NAME, TARGETS
 
 # the next-game features are rebuilt once an hour, the daily sync's new games get in within an hour
@@ -31,16 +31,19 @@ ALPHAS = json.loads(ALPHAS_FILE.read_text())
 
 # the latest next-game features, None until the first build is done
 _table = None
+# whether the box scores were up to date at that build (see data_freshness)
+_freshness = None
 
 
 # builds the features right away and then once an hour, in a background thread
 # requests only read the latest table, so none of them waits for a build (a few seconds, longer while the sync writes)
 def refresh_loop():
-    global _table
+    global _table, _freshness
     while True:
         try:
+            _freshness = data_freshness()
             _table = next_game_features()  # swapping the whole table at once: a request never sees half of it
-            print(f"next-game features built: {len(_table)} players")
+            print(f"next-game features built: {len(_table)} players, data {_freshness}")
         except Exception as e:
             # e.g. the database is restarting: keep the old table and try again in a minute
             print(f"building the next-game features failed: {e}")
@@ -55,7 +58,7 @@ threading.Thread(target=refresh_loop, daemon=True).start()
 
 @app.get("/health")
 def health():
-    return {"ok": True, "model": MODEL_NAME, "stats": list(MODELS)}
+    return {"ok": True, "model": MODEL_NAME, "stats": list(MODELS), "data": _freshness}
 
 
 # the chance of over / under the line in the player's next game
@@ -63,9 +66,15 @@ def health():
 def chance(player_id: int, stat: str, line: float = Query(ge=0, le=300)):
     if stat not in MODELS:
         raise HTTPException(404, "No model for this stat yet")
-    table = _table
+    table, freshness = _table, _freshness
     if table is None:
         raise HTTPException(503, "The model is still starting")
+    # recent games without box scores: the inputs would be wrong (old averages, too many rest days)
+    # and the answer would look just as confident, so no answer until the sync catches up
+    if freshness["missing_games"] > 0:
+        latest = freshness["latest_box_score"]
+        since = f" (newest box score {latest:%-d.%-m.})" if latest else ""
+        raise HTTPException(503, f"The model's data is behind{since}, it's paused until the games are synced")
     if player_id not in table.index:
         raise HTTPException(404, "No upcoming game for this player")
 

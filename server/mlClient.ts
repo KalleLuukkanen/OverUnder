@@ -36,7 +36,8 @@ const getModelChance = async (player_id: number, stat: string, line: number, tim
         return { ok: false, status: 404, error: data?.detail ?? "No model chance for this prop" };
     }
     if (response.status === 503) {
-        return { ok: false, status: 503, error: "The model is still starting, try again in a moment" };
+        // still starting, or paused because the box scores are behind: the service says which
+        return { ok: false, status: 503, error: data?.detail ?? "The model is not available right now" };
     }
     if (!response.ok || !data) {
         return { ok: false, status: 502, error: "The model couldn't answer, please try again" };

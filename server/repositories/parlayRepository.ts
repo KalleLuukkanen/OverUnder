@@ -242,8 +242,46 @@ const getLegsCalibration = async (user_id?: string) => {
             }
         }
         const round = (value: number) => Math.round(value * 10000) / 10000;
+        const brierOf = (scorer: Scorer) => scorer.brier() === null ? null : round(scorer.brier() as number);
+
+        // the ML model on the legs that have its chance (added after it came), against the hit rate blend
+        // on the very same legs, and against the bookmaker on the ones with odds
+        const modelLegs = list.filter((l) => l.model !== null);
+        const model = new Scorer(0.1);
+        const blendOnModelLegs = new Scorer(0.1);
+        const modelWithOdds = new Scorer(0.1);
+        const bookmakerOnModelLegs = new Scorer(0.1);
+        let modelValueBets = 0;
+        let modelValueReturned = 0;
+        for (const l of modelLegs) {
+            const chance = (l.model as { chance: number }).chance;
+            const hit = l.status === "hit";
+            model.add(chance, hit);
+            blendOnModelLegs.add(l.estimate.chance as number, hit);
+            if (l.odds === null) continue;
+            modelWithOdds.add(chance, hit);
+            bookmakerOnModelLegs.add(Math.min(1 / l.odds, 1), hit);
+            if (chance * l.odds > 1) {
+                modelValueBets++;
+                modelValueReturned += hit ? l.odds - 1 : -1;
+            }
+        }
+        const modelOdds = modelLegs.filter((l) => l.odds !== null).length;
+
         return {
             ...ours.score(),
+            model: modelLegs.length === 0 ? null : {
+                ...model.score(),
+                blend_brier: brierOf(blendOnModelLegs),
+                blend_picks_hit: blendOnModelLegs.score().picks_hit,
+                odds: modelOdds === 0 ? null : {
+                    legs: modelOdds,
+                    brier: brierOf(modelWithOdds),
+                    bookmaker_brier: brierOf(bookmakerOnModelLegs),
+                    value_legs: modelValueBets,
+                    value_roi: modelValueBets ? round(modelValueReturned / modelValueBets) : null,
+                },
+            },
             odds: withOdds.length === 0 ? null : {
                 legs: withOdds.length,
                 brier: oursWithOdds.brier() === null ? null : round(oursWithOdds.brier() as number),

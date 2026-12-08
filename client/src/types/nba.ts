@@ -544,6 +544,18 @@ export type LegsCalibration = CalibrationScore & {
         value_legs: number;            // legs the estimate saw value in
         value_roi: number | null;
     } | null;
+    // the ML model on the legs that have its chance, null until one of them is settled
+    model: (CalibrationScore & {
+        blend_brier: number | null;    // the hit rate blend on the same legs
+        blend_picks_hit: number | null;
+        odds: {
+            legs: number;
+            brier: number | null;          // the model on the legs with odds
+            bookmaker_brier: number | null;
+            value_legs: number;            // legs the model saw value in (chance x odds > 1)
+            value_roi: number | null;
+        } | null;
+    }) | null;
 };
 
 // one bet type in the model's report: the ML model and blend-v1 scored on the very same bets

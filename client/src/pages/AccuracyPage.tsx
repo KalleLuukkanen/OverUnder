@@ -346,6 +346,49 @@ function ModelSection({ report }: { report: ModelReport }) {
     )
 }
 
+// the ML model on real legs: only legs added after it came have its chance, so it's scored on those,
+// with the hit rate blend and the bookmaker on the very same legs
+function ModelLegs({ model }: { model: LegsCalibration["model"] }) {
+    return (
+        <div className="flex flex-col gap-2 pt-4 border-t border-zinc-800">
+            <h3 className="text-xs font-medium uppercase tracking-wide text-zinc-400">
+                ML model on real legs{model ? ` (${model.samples} with its chance)` : ""}
+            </h3>
+            {!model ?
+                <p className="text-sm text-zinc-500">
+                    No settled legs with a model chance yet. Player props added to a parlay now get one, and show up here once their game is played.
+                </p> :
+                <>
+                    {model.samples < FEW_LEGS &&
+                        <p className="text-sm text-amber-400">Only {model.samples} so far: too few to tell the two apart yet.</p>
+                    }
+                    <div className="flex flex-wrap gap-x-8 gap-y-3">
+                        <Figure label="Model Brier" value={brier(model.brier)} note={`picks hit ${pct(model.picks_hit)}`} />
+                        <Figure label="Hit rate blend, same legs" value={brier(model.blend_brier)} note={`picks hit ${pct(model.blend_picks_hit)}`} />
+                        {model.odds &&
+                            <>
+                                <Figure
+                                    label="Model vs bookmaker"
+                                    value={`${brier(model.odds.brier)} / ${brier(model.odds.bookmaker_brier)}`}
+                                    note={`Brier on ${model.odds.legs} legs with odds`}
+                                />
+                                <Figure
+                                    label="Return, model's value legs"
+                                    value={signedPct(model.odds.value_roi)}
+                                    note={`${model.odds.value_legs} legs where chance × odds > 1`}
+                                />
+                            </>
+                        }
+                    </div>
+                    <p className="text-xs text-zinc-500">
+                        Lower Brier is better. Beating the bookmaker's Brier over many legs is the real test: their odds already know a lot.
+                    </p>
+                </>
+            }
+        </div>
+    )
+}
+
 // real settled parlay legs: how the estimates did and, for legs with odds, against the bookmaker
 function LegsSection({ legs, signedIn }: { legs: Calibration["legs"], signedIn: boolean }) {
 
@@ -357,7 +400,9 @@ function LegsSection({ legs, signedIn }: { legs: Calibration["legs"], signedIn: 
             <div className="flex flex-wrap items-center gap-3">
                 <div className="flex flex-col">
                     <h2 className="text-lg font-semibold">Real parlay legs</h2>
-                    <p className="text-sm text-zinc-500">Settled legs of every member's parlays. Pushes and DNPs left out.</p>
+                    <p className="text-sm text-zinc-500">
+                        Settled legs of every member's parlays, scored by their hit rate blend. Pushes and DNPs left out.
+                    </p>
                 </div>
                 {signedIn &&
                     <div className="ml-auto">
@@ -400,6 +445,7 @@ function LegsSection({ legs, signedIn }: { legs: Calibration["legs"], signedIn: 
                             </div>
                         </div>
                     }
+                    <ModelLegs model={data.model} />
                 </>
             }
         </section>
