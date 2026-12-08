@@ -4,6 +4,7 @@ Saves the models to ml-service/models/{stat}.txt for the API later.
 
     python -m ml.train            # every stat
     python -m ml.train fgm ftm    # only these, the other models stay as they are
+    python -m ml.train --v2       # lgbm-v2 (+ teammate absences) into models/v2, v1 stays live
 """
 
 import sys
@@ -13,7 +14,7 @@ import lightgbm as lgb
 import pandas as pd
 
 from ml.baseline import mae, split
-from ml.features import COMBOS, FEATURE_STATS, WINDOWS, build_features
+from ml.features import ABSENCE_FEATURES, COMBOS, FEATURE_STATS, WINDOWS, build_features
 
 # the stats a model is trained for: every stat the prop checker offers, combos included
 TARGETS = ["pts", "reb", "ast", "fg3m", "fgm", "ftm", "stl", "blk", "tov", *COMBOS]
@@ -48,6 +49,10 @@ FEATURES = [
     "is_home",
 ]
 
+# lgbm-v2: the same + who's out on the player's team (ml.compare scores it against v1 before it goes live)
+FEATURES_V2 = [*FEATURES, *ABSENCE_FEATURES]
+V2_DIR = MODEL_DIR / "v2"
+
 # LightGBM settings, sensible defaults for ~100k rows
 PARAMS = {
     "objective": "regression",  # aim at the average outcome (squared error), same as Ridge
@@ -63,9 +68,9 @@ PARAMS = {
 
 
 # trains one model: adds trees until the valid score stops improving (early stopping)
-def train_one(train: pd.DataFrame, valid: pd.DataFrame, target: str) -> lgb.Booster:
-    dtrain = lgb.Dataset(train[FEATURES], train[target])
-    dvalid = lgb.Dataset(valid[FEATURES], valid[target], reference=dtrain)
+def train_one(train: pd.DataFrame, valid: pd.DataFrame, target: str, features: list[str] = FEATURES) -> lgb.Booster:
+    dtrain = lgb.Dataset(train[features], train[target])
+    dvalid = lgb.Dataset(valid[features], valid[target], reference=dtrain)
     return lgb.train(
         PARAMS,
         dtrain,
@@ -77,8 +82,10 @@ def train_one(train: pd.DataFrame, valid: pd.DataFrame, target: str) -> lgb.Boos
 
 
 if __name__ == "__main__":
-    # stats named on the command line, or all of them
-    targets = sys.argv[1:] or TARGETS
+    # --v2 = the version with teammate absences, into its own folder; stats named on the command line, or all
+    v2 = "--v2" in sys.argv
+    features, out_dir = (FEATURES_V2, V2_DIR) if v2 else (FEATURES, MODEL_DIR)
+    targets = [a for a in sys.argv[1:] if a != "--v2"] or TARGETS
     unknown = set(targets) - set(TARGETS)
     if unknown:
         sys.exit(f"no such target: {', '.join(sorted(unknown))}, expected some of {', '.join(TARGETS)}")
@@ -87,17 +94,17 @@ if __name__ == "__main__":
     train, valid, _ = split(df)  # test stays untouched
     train = train[train["season"].astype(str) >= TRAIN_FROM]
     del df  # the full frame isn't needed anymore, frees memory for training
-    print(f"train {len(train)}  valid {len(valid)}  features {len(FEATURES)}")
+    print(f"train {len(train)}  valid {len(valid)}  features {len(features)}")
 
-    MODEL_DIR.mkdir(exist_ok=True)
+    out_dir.mkdir(exist_ok=True)
     rows = []
     for t in targets:
-        model = train_one(train, valid, t)
-        model.save_model(MODEL_DIR / f"{t}.txt", num_iteration=model.best_iteration)
+        model = train_one(train, valid, t, features)
+        model.save_model(out_dir / f"{t}.txt", num_iteration=model.best_iteration)
 
         # scored on rows with a season average, so both are graded on the same games
         va = valid[valid[f"{t}_season"].notna()]
-        pred = model.predict(va[FEATURES], num_iteration=model.best_iteration)
+        pred = model.predict(va[features], num_iteration=model.best_iteration)
         rows.append({
             "target": t,
             "lgbm": mae(va[t], pred),
@@ -107,7 +114,7 @@ if __name__ == "__main__":
 
         # which features the pts model leaned on most (gain = how much they improved the fit)
         if t == "pts":
-            gain = pd.Series(model.feature_importance("gain"), index=FEATURES)
+            gain = pd.Series(model.feature_importance("gain"), index=features)
             print("\npts top features:")
             print((gain / gain.sum()).sort_values(ascending=False).head(10).round(3))
 
