@@ -11,6 +11,7 @@ import { gameDateTime } from "../utils/nbaGame";
 import { estimateParlay, isSettled, percent } from "../features/parlays/parlayEstimate";
 import EstimateInfo from "../features/parlays/EstimateInfo";
 import { legBet, legOutcome } from "../features/parlays/legLabels";
+import { withBet } from "../utils/betParams";
 
 const PARLAY_STATUS: Record<Parlay["status"], { label: string, className: string }> = {
     empty: { label: "Empty", className: "bg-zinc-800 text-zinc-400" },
@@ -40,6 +41,14 @@ function RateChip({ label, split }: { label: string, split: NbaHitRateSplit | nu
     );
 }
 
+// the prop checker with the leg's bet filled in, it checks it again with every detail (games, splits, model)
+const checkerLink = (leg: ParlayLeg) => {
+    const bet = leg.kind === "player" ?
+        { player: leg.player_id, stat: leg.stat, line: leg.line, side: leg.side, odds: leg.odds } :
+        { bet: "team", team: leg.team_id, market: leg.market, line: leg.line, side: leg.side, odds: leg.odds };
+    return `/props?${withBet(new URLSearchParams(), bet)}`;
+};
+
 // one leg: result, player prop or team bet, game, hit rates; open legs can be removed
 function LegRow({ leg, onRemove }: { leg: ParlayLeg, onRemove: () => void }) {
 
@@ -61,7 +70,13 @@ function LegRow({ leg, onRemove }: { leg: ParlayLeg, onRemove: () => void }) {
                     >
                         {name}
                     </Link>
-                    <span className="ml-2 text-zinc-300">{legBet(leg)}</span>
+                    <Link
+                        className="ml-2 text-zinc-300 underline decoration-zinc-600 decoration-dotted underline-offset-4 hover:text-sky-400 hover:decoration-sky-400"
+                        to={checkerLink(leg)}
+                        title="Open in the prop checker: every game, the splits and the model"
+                    >
+                        {legBet(leg)}
+                    </Link>
                     {leg.odds !== null && <span className="ml-2 text-zinc-400 tabular-nums" title="Odds when added">@ {leg.odds.toFixed(2)}</span>}
                     {outcome && <span className="ml-2 text-zinc-500">· {outcome}</span>}
                 </span>
@@ -75,6 +90,14 @@ function LegRow({ leg, onRemove }: { leg: ParlayLeg, onRemove: () => void }) {
                 </span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
+                {leg.model &&
+                    <span
+                        className="px-1.5 rounded text-xs tabular-nums bg-sky-500/10 text-zinc-300"
+                        title={`ML model's chance when the leg was added, expected ${leg.model.mean.toFixed(1)}`}
+                    >
+                        Model <span className={leg.model.chance >= 0.5 ? "text-emerald-400" : "text-rose-400"}>{Math.round(leg.model.chance * 100)}%</span>
+                    </span>
+                }
                 <RateChip label="L5" split={leg.hit_rates.last5} />
                 <RateChip label="L10" split={leg.hit_rates.last10} />
                 <RateChip label="Season" split={leg.hit_rates.season} />

@@ -313,6 +313,9 @@ type ParlayLegBase = {
         opponent: NbaHitRateSplit | null;
     };
     estimate: LegEstimate;         // the chance before the game, from the server's estimator
+    // the ML model's chance of the leg's side, saved when the leg was added
+    // null: team bet, a stat without a model, or the model wasn't available then
+    model: { name: string, chance: number, mean: number } | null;
 };
 
 // one sample's part in a leg's estimate

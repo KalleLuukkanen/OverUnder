@@ -3,6 +3,7 @@ import { getHitRateSplits } from "./nba/nbaPlayerGamesRepository.js";
 import { getTeamHitRateSplits, isHit, MARKETS, type Market, type TeamGameRow } from "./nba/nbaTeamPropsRepository.js";
 import { estimate, type Estimate } from "../estimate.js";
 import { Scorer } from "../calibration.js";
+import { getModelChance } from "../mlClient.js";
 
 const sql = postgres();
 
@@ -97,6 +98,7 @@ const loadLegs = async (where: postgres.PendingQuery<postgres.Row[]>) => {
     const legs = await sql`
         SELECT
             l.id, l.parlay_id, pr.user_id, l.player_id, p.name AS player_name, l.stat, l.market, l.line::float8 AS line, l.side, l.odds::float8 AS odds, l.game_id,
+            l.model, l.model_chance::float8 AS model_chance, l.model_mean::float8 AS model_mean,
             g.game_date, g.game_date::text AS game_day, g.season, g.start_time, g.home_score, g.away_score, g.overtime_periods,
             g.home_team_id, nba_team_abbreviation(g.home_team_id, g.season) AS home_team,
             g.away_team_id, nba_team_abbreviation(g.away_team_id, g.season) AS away_team,
@@ -164,6 +166,8 @@ const loadLegs = async (where: postgres.PendingQuery<postgres.Row[]>) => {
             } : null,
             status,
             value,
+            // the ML model's chance of the leg's side, saved when the leg was added (null = none)
+            model: leg.model ? { name: leg.model as string, chance: leg.model_chance as number, mean: leg.model_mean as number } : null,
             ...splits,
         };
     }));
@@ -387,16 +391,27 @@ const ruleConflict = async (parlay_id: number, newLeg: Omit<RuleLeg, "home_team_
     return clash ? rule.reason : null;
 };
 
+// the ML model's chance of a player prop's side, for saving with the leg; null if there's none
+// only when the model's next game is the leg's game (it predicts nothing else), a short wait so adding stays quick
+const modelChanceOf = async (player_id: number, stat: string, line: number, side: Side, game_id: string) => {
+    const answer = await getModelChance(player_id, stat, line, 3000);
+    if (!answer.ok || answer.data.game.game_id !== game_id) return null;
+    return { name: answer.data.model, chance: side === "over" ? answer.data.over : answer.data.under, mean: answer.data.mean };
+};
+
 // adds a player prop to the parlay, tied to the player's next game (odds = the leg's decimal odds, optional)
+// the model's chance is saved with it when the model has one
 // returns the new id, or the reason it can't be added
 const addLeg = async (parlay_id: number, player_id: number, stat: string, line: number, side: Side, odds: number | null) => {
     const game_id = await nextGameOfPlayer(player_id);
     if (!game_id) return { error: "This player has no upcoming game to bet on" };
     const conflict = await ruleConflict(parlay_id, { game_id, player_id, stat, team_id: null, market: null });
     if (conflict) return { error: conflict };
+    const model = await modelChanceOf(player_id, stat, line, side, game_id);
     const result = await sql`
-        INSERT INTO parlay_leg (parlay_id, player_id, game_id, stat, line, side, odds)
-        VALUES (${parlay_id}, ${player_id}, ${game_id}, ${stat}, ${line}, ${side}, ${odds})
+        INSERT INTO parlay_leg (parlay_id, player_id, game_id, stat, line, side, odds, model, model_chance, model_mean)
+        VALUES (${parlay_id}, ${player_id}, ${game_id}, ${stat}, ${line}, ${side}, ${odds},
+            ${model?.name ?? null}, ${model?.chance ?? null}, ${model?.mean ?? null})
         RETURNING id;
     `;
     return { id: result[0].id as number };

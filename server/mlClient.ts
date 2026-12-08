@@ -1,0 +1,50 @@
+// talks to the ml-api service (ml-service/ml/api.py), only reachable inside the compose network
+// used by the prop checker's model card and when a player prop is added to a parlay
+
+const ML_API_URL = process.env.ML_API_URL ?? "http://ml-api:8001";
+
+// what the model says about a prop in the player's next game
+type ModelChance = {
+    model: string;          // 'lgbm-v1'
+    player_id: number;
+    stat: string;
+    line: number;
+    mean: number;           // the number it expects, e.g. 23.1
+    over: number;           // 0-1
+    under: number;          // 0-1
+    push: number;           // 0-1, only a whole line can push
+    game: { game_id: string, game_date: string, opponent_id: number, is_home: boolean };
+};
+
+// ok = the model's answer; otherwise the status to send on and a message for the user
+type ModelAnswer = { ok: true, data: ModelChance } | { ok: false, status: number, error: string };
+
+// the model's chance of the prop in the player's next game
+// never throws: a model that's down or slow is an answer too (503), the app works without it
+const getModelChance = async (player_id: number, stat: string, line: number, timeoutMs = 5000): Promise<ModelAnswer> => {
+    const params = new URLSearchParams({ stat, line: String(line) });
+    let response: Response;
+    try {
+        response = await fetch(`${ML_API_URL}/players/${player_id}/chance?${params}`, { signal: AbortSignal.timeout(timeoutMs) });
+    } catch {
+        // the service is down, starting or too slow
+        return { ok: false, status: 503, error: "The model is not available right now" };
+    }
+    const data = await response.json().catch(() => null);
+    if (response.status === 404) {
+        // FastAPI puts the message in { detail }: no model for the stat, no upcoming game, too few games
+        return { ok: false, status: 404, error: data?.detail ?? "No model chance for this prop" };
+    }
+    if (response.status === 503) {
+        return { ok: false, status: 503, error: "The model is still starting, try again in a moment" };
+    }
+    if (!response.ok || !data) {
+        return { ok: false, status: 502, error: "The model couldn't answer, please try again" };
+    }
+    return { ok: true, data: data as ModelChance };
+};
+
+export {
+    type ModelChance,
+    getModelChance,
+};

@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Info } from "lucide-react";
 import type { ParlayLeg } from "../../types/nba";
 import { Link } from "react-router-dom";
-import { estimateLeg, estimateParlay, percent } from "./parlayEstimate";
+import { estimateLeg, estimateParlay, legChance, percent } from "./parlayEstimate";
+import { STATS } from "../sports/nba/hitRateStats";
 import { legName } from "./legLabels";
 
 // ⓘ next to the estimated chance: hovering or clicking shows how it was calculated,
@@ -74,7 +75,11 @@ function EstimateInfo({ legs }: { legs: ParlayLeg[] }) {
                     <p className="font-semibold text-zinc-100">How the chance is estimated</p>
                     <ol className="flex flex-col gap-1.5 list-decimal pl-4 text-zinc-400">
                         <li>
-                            Each leg blends its hit rates over the last 10 games, this season and vs the opponent,
+                            Player props use the ML model's chance when it has one, saved when the leg was added.
+                            It predicts the number from recent form, minutes, rest and the opponent's defense.
+                        </li>
+                        <li>
+                            Other legs blend their hit rates over the last 10 games, this season and vs the opponent,
                             weighted as shown below. Missing samples are left out.
                         </li>
                         <li>
@@ -92,18 +97,24 @@ function EstimateInfo({ legs }: { legs: ParlayLeg[] }) {
                     <ul className="flex flex-col gap-2 pt-3 border-t border-zinc-800">
                         {legs.map((leg) => {
                             const e = estimateLeg(leg);
+                            const chance = legChance(leg);
+                            const blend = e.parts.length === 0 ?
+                                "no games to estimate from" :
+                                e.parts.map((p) => `${p.label} ${p.hits}/${p.games} → ${percent(p.adjusted)} × ${Math.round(p.weight * 100)}%`).join(" · ");
+                            const short = leg.kind === "player" ? STATS.find((s) => s.value === leg.stat)?.short ?? leg.stat : "";
                             return (
                                 <li key={leg.id} className="flex flex-col gap-0.5">
                                     <span className="flex justify-between gap-3">
                                         <span className="truncate text-zinc-200">{legName(leg)}</span>
-                                        <span className="font-semibold tabular-nums text-zinc-100">{e.chance === null ? "–" : percent(e.chance)}</span>
+                                        <span className="font-semibold tabular-nums text-zinc-100">{chance === null ? "–" : percent(chance)}</span>
                                     </span>
-                                    <span className="text-xs text-zinc-500 tabular-nums">
-                                        {e.parts.length === 0 ?
-                                            "no games to estimate from" :
-                                            e.parts.map((p) => `${p.label} ${p.hits}/${p.games} → ${percent(p.adjusted)} × ${Math.round(p.weight * 100)}%`).join(" · ")
-                                        }
-                                    </span>
+                                    {leg.model ?
+                                        <span className="text-xs text-zinc-500 tabular-nums">
+                                            Model: expects {leg.model.mean.toFixed(1)} {short} → {percent(leg.model.chance)}
+                                            {e.chance !== null && ` · hit rate blend ${percent(e.chance)}`}
+                                        </span> :
+                                        <span className="text-xs text-zinc-500 tabular-nums">{blend}</span>
+                                    }
                                 </li>
                             );
                         })}

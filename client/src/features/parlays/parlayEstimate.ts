@@ -1,18 +1,22 @@
 import type { LegEstimate, ParlayLeg } from "../../types/nba";
 
-// a leg's chance before its game: the server blends the last 10, season and vs opponent hit rates
-// (server/estimate.ts, the same estimator the accuracy backtest measures)
+// a leg's hit rate blend: the server blends the last 10, season and vs opponent hit rates
+// (server/estimate.ts, blend-v1, the same estimator the accuracy backtest measures)
 export const estimateLeg = (leg: ParlayLeg): LegEstimate => leg.estimate;
+
+// a leg's chance before its game: the ML model's when it has one (it scored better on every stat
+// on the accuracy page), otherwise the hit rate blend; null if there's nothing to estimate from
+export const legChance = (leg: ParlayLeg): number | null => leg.model?.chance ?? leg.estimate.chance;
 
 // true once the leg's game is played and it has a result
 export const isSettled = (leg: ParlayLeg) => leg.status !== "pending" && leg.status !== "no_game";
 
 // a leg's chance right now: settled legs count as they went (hit / push / DNP = 1, miss = 0),
-// open legs use the pre-game estimate
+// open legs use the pre-game chance
 const liveLegChance = (leg: ParlayLeg) => {
     if (leg.status === "miss") return 0;
     if (isSettled(leg)) return 1;
-    return estimateLeg(leg).chance;
+    return legChance(leg);
 };
 
 // the parlay's chance: the legs' chances multiplied, as if they were independent
@@ -22,9 +26,9 @@ export const estimateParlay = (legs: ParlayLeg[], live = false) => {
     if (legs.length === 0) return null;
     let chance = 1;
     for (const leg of legs) {
-        const legChance = live ? liveLegChance(leg) : estimateLeg(leg).chance;
-        if (legChance === null) return null;
-        chance *= legChance;
+        const c = live ? liveLegChance(leg) : legChance(leg);
+        if (c === null) return null;
+        chance *= c;
     }
     return chance;
 };
