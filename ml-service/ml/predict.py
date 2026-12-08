@@ -20,7 +20,7 @@ HISTORY_DAYS = 400
 # DISTINCT ON keeps the first row per player in the ORDER BY order = the earliest game
 UPCOMING_SQL = """
     SELECT DISTINCT ON (p.id)
-        p.id AS player_id, p.team_id, g.id AS game_id, g.game_date, g.season,
+        p.id AS player_id, p.team_id, g.id AS game_id, g.game_date, g.start_time, g.season,
         g.home_team_id = p.team_id AS is_home,
         CASE WHEN g.home_team_id = p.team_id THEN g.away_team_id ELSE g.home_team_id END AS opponent_id
     FROM nba_player p
@@ -58,13 +58,13 @@ def next_game_features() -> pd.DataFrame:
     upcoming = read_sql(
         UPCOMING_SQL,
         dtype={"player_id": "int32", "team_id": "int32", "opponent_id": "int32", "game_id": str, "season": str},
-        parse_dates=["game_date"],
+        parse_dates=["game_date", "start_time"],
     )
     # players without recent games have nothing to predict from
     upcoming = upcoming[upcoming["player_id"].isin(played["player_id"])]
 
     # the next game as a row with unknown stats (NaN), marked so it can be picked out afterwards
-    next_rows = upcoming.drop(columns="game_id").assign(is_next=True)
+    next_rows = upcoming.drop(columns=["game_id", "start_time"]).assign(is_next=True)
     df = pd.concat([played.assign(is_next=False), next_rows], ignore_index=True)
     df["season"] = df["season"].astype(str)  # category + text would mix types
 
@@ -73,7 +73,8 @@ def next_game_features() -> pd.DataFrame:
     df = df.sort_values(["player_id", "game_date", "is_next"], kind="stable").reset_index(drop=True)
     df = add_features(df)
 
-    rows = df[df["is_next"]].merge(upcoming[["player_id", "game_id"]], on="player_id")
+    # the game's id and start time (UTC, NaT if not known yet) come back with the features
+    rows = df[df["is_next"]].merge(upcoming[["player_id", "game_id", "start_time"]], on="player_id")
     return rows.set_index("player_id")
 
 

@@ -17,8 +17,9 @@ from fastapi import FastAPI, HTTPException, Query
 from scipy.stats import nbinom
 
 from ml.evaluate import ALPHAS_FILE, nbinom_params
+from ml.log import log_predictions
 from ml.predict import data_freshness, next_game_features
-from ml.train import FEATURES, MODEL_DIR, MODEL_NAME, TARGETS
+from ml.train import FEATURES, LIVE_TARGETS, MODEL_DIR, MODEL_NAME
 
 # the next-game features are rebuilt once an hour, the daily sync's new games get in within an hour
 REFRESH_SECONDS = 60 * 60
@@ -26,12 +27,7 @@ REFRESH_SECONDS = 60 * 60
 app = FastAPI(title="OverUnder ML")
 
 # the trained models and their spreads, loaded once when the service starts
-# trained and in the accuracy report, but not answered live: ftm tied with the hit rates on 2025-26
-# (Brier 0.2222 vs 0.2230) and was 2-3.5 points too confident in every bucket, which would show
-# value in the odds that isn't there. Hit rates answer for these until a calibration step fixes them
-NOT_LIVE = {"ftm"}
-
-MODELS = {t: lgb.Booster(model_file=str(MODEL_DIR / f"{t}.txt")) for t in TARGETS if t not in NOT_LIVE}
+MODELS = {t: lgb.Booster(model_file=str(MODEL_DIR / f"{t}.txt")) for t in LIVE_TARGETS}
 ALPHAS = json.loads(ALPHAS_FILE.read_text())
 
 # the latest next-game features, None until the first build is done
@@ -49,6 +45,13 @@ def refresh_loop():
             _freshness = data_freshness()
             _table = next_game_features()  # swapping the whole table at once: a request never sees half of it
             print(f"next-game features built: {len(_table)} players, data {_freshness}")
+            # the live track record: today's and tomorrow's predictions, not while the data is behind
+            # (a failed log is printed but doesn't stop the API from answering)
+            if _freshness["missing_games"] == 0:
+                try:
+                    print(f"predictions logged: {log_predictions(_table, MODELS, ALPHAS)}")
+                except Exception as e:
+                    print(f"logging the predictions failed: {e}")
         except Exception as e:
             # e.g. the database is restarting: keep the old table and try again in a minute
             print(f"building the next-game features failed: {e}")

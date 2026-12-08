@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { getCalibration } from "../api/calibrationApi";
-import type { BacktestGroup, BacktestReport, Calibration, LegsCalibration, ModelGroup, ModelReport } from "../types/nba";
+import type { BacktestGroup, BacktestReport, Calibration, LegsCalibration, LiveReport, ModelGroup, ModelReport } from "../types/nba";
 import Loading from "../components/Loading";
 import { authClient } from "../utils/auth";
 import CalibrationChart from "../features/accuracy/CalibrationChart";
@@ -10,6 +10,8 @@ import { TEAM_MARKETS } from "../features/sports/nba/teamMarkets";
 
 // fewer settled real legs than this: the numbers are shown, but said to be too few to trust
 const FEW_LEGS = 50;
+// fewer graded live predictions than this: same, a few game days aren't enough (~1000 bets a game day)
+const LIVE_FEW = 5000;
 
 const pct = (value: number | null) => value === null ? "–" : `${(value * 100).toFixed(1)}%`;
 const signedPct = (value: number | null) => value === null ? "–" : `${value > 0 ? "+" : ""}${(value * 100).toFixed(1)}%`;
@@ -267,15 +269,74 @@ function ModelGroupTable({ groups, selected, onSelect }: { groups: ModelGroup[],
     )
 }
 
-// the ML model against blend-v1 on the newest finished season: both scored on exactly the same bets
-function ModelSection({ report }: { report: ModelReport }) {
+// the model and blend-v1 on the same bets, one bet type at a time: a selector, the figures,
+// the calibration chart (model or blend-v1) and every bet type side by side
+// used by the backtest comparison and the live track record
+function ModelComparison({ total, groups: all, compareTo }: { total: ModelGroup, groups: ModelGroup[], compareTo: string }) {
 
     const [selected, setSelected] = useState("player");
     const [shown, setShown] = useState<"model" | "blend">("model");   // whose calibration the chart shows
 
-    // only stats the prop checker offers
-    const groups = [report.total, ...report.groups.filter((g) => STATS.some((s) => s.value === g.key))];
+    // only stats the prop checker offers, in its order
+    const stats = STATS.map((s) => all.find((g) => g.key === s.value)).filter((g): g is ModelGroup => !!g);
+    const groups = [total, ...stats];
     const group = groups.find((g) => g.key === selected) ?? groups[0];
+
+    return (
+        <>
+            <label className="flex flex-col gap-1 w-full sm:w-72">
+                <span className="text-xs font-medium uppercase tracking-wide text-zinc-400">Bet type</span>
+                <select
+                    className="px-3 py-2 rounded-md bg-zinc-800 border border-zinc-700 text-zinc-100 [color-scheme:dark] [&>option]:bg-zinc-800"
+                    value={group.key}
+                    onChange={(e) => setSelected(e.target.value)}
+                >
+                    {groups.map((g) => <option key={g.key} value={g.key}>{modelGroupLabel(g.key)}</option>)}
+                </select>
+            </label>
+
+            <div className="flex flex-wrap gap-x-8 gap-y-3">
+                <Figure label="Bets" value={group.model.samples.toLocaleString()} />
+                <Figure label="Model Brier" value={brier(group.model.brier)} note={`${signedPct(skill(group.model.brier))} vs coin flip`} />
+                <Figure label={`${compareTo} Brier`} value={brier(group.blend.brier)} note={`${signedPct(skill(group.blend.brier))} vs coin flip`} />
+                <Figure label="Model picks hit" value={pct(group.model.picks_hit)} note={`${compareTo} ${pct(group.blend.picks_hit)}`} />
+            </div>
+
+            <div className="grid gap-6 lg:grid-cols-2">
+                <div className="flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-xs font-medium uppercase tracking-wide text-zinc-400">Said vs hit</h3>
+                        <Segmented
+                            label="Whose chances"
+                            value={shown}
+                            options={[{ value: "model", label: "Model" }, { value: "blend", label: compareTo }]}
+                            onChange={setShown}
+                        />
+                    </div>
+                    <CalibrationChart buckets={group[shown].buckets} />
+                    <p className="text-xs text-zinc-500">
+                        Dots below the dashed line: the chances were too optimistic. Faint dots have under 30 bets.
+                    </p>
+                </div>
+                <div className="flex flex-col gap-1">
+                    <h3 className="text-xs font-medium uppercase tracking-wide text-zinc-400">
+                        By chance · {shown === "model" ? "model" : compareTo}
+                    </h3>
+                    <BucketTable buckets={group[shown].buckets} />
+                </div>
+            </div>
+
+            <div className="flex flex-col gap-1">
+                <h3 className="text-xs font-medium uppercase tracking-wide text-zinc-400">Every bet type</h3>
+                <ModelGroupTable groups={groups} selected={group.key} onSelect={setSelected} />
+            </div>
+        </>
+    )
+}
+
+// the ML model against blend-v1 on the newest finished season: both scored on exactly the same bets
+function ModelSection({ report }: { report: ModelReport }) {
+
     const season = report.seasons.join(", ");
 
     return (
@@ -292,56 +353,50 @@ function ModelSection({ report }: { report: ModelReport }) {
                 so it never saw these games. Both ways are scored on the very same bets.
             </p>
 
-            <label className="flex flex-col gap-1 w-full sm:w-72">
-                <span className="text-xs font-medium uppercase tracking-wide text-zinc-400">Bet type</span>
-                <select
-                    className="px-3 py-2 rounded-md bg-zinc-800 border border-zinc-700 text-zinc-100 [color-scheme:dark] [&>option]:bg-zinc-800"
-                    value={group.key}
-                    onChange={(e) => setSelected(e.target.value)}
-                >
-                    {groups.map((g) => <option key={g.key} value={g.key}>{modelGroupLabel(g.key)}</option>)}
-                </select>
-            </label>
-
-            <div className="flex flex-wrap gap-x-8 gap-y-3">
-                <Figure label="Bets tested" value={group.model.samples.toLocaleString()} />
-                <Figure label="Model Brier" value={brier(group.model.brier)} note={`${signedPct(skill(group.model.brier))} vs coin flip`} />
-                <Figure label={`${report.compare_to} Brier`} value={brier(group.blend.brier)} note={`${signedPct(skill(group.blend.brier))} vs coin flip`} />
-                <Figure label="Model picks hit" value={pct(group.model.picks_hit)} note={`${report.compare_to} ${pct(group.blend.picks_hit)}`} />
-            </div>
-
-            <div className="grid gap-6 lg:grid-cols-2">
-                <div className="flex flex-col gap-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h3 className="text-xs font-medium uppercase tracking-wide text-zinc-400">Said vs hit</h3>
-                        <Segmented
-                            label="Whose chances"
-                            value={shown}
-                            options={[{ value: "model", label: "Model" }, { value: "blend", label: report.compare_to }]}
-                            onChange={setShown}
-                        />
-                    </div>
-                    <CalibrationChart buckets={group[shown].buckets} />
-                    <p className="text-xs text-zinc-500">
-                        Dots below the dashed line: the chances were too optimistic. Faint dots have under 30 bets.
-                    </p>
-                </div>
-                <div className="flex flex-col gap-1">
-                    <h3 className="text-xs font-medium uppercase tracking-wide text-zinc-400">
-                        By chance · {shown === "model" ? "model" : report.compare_to}
-                    </h3>
-                    <BucketTable buckets={group[shown].buckets} />
-                </div>
-            </div>
-
-            <div className="flex flex-col gap-1">
-                <h3 className="text-xs font-medium uppercase tracking-wide text-zinc-400">Every bet type</h3>
-                <ModelGroupTable groups={groups} selected={group.key} onSelect={setSelected} />
-            </div>
+            <ModelComparison total={report.total} groups={report.groups} compareTo={report.compare_to} />
 
             <p className="text-xs text-zinc-500">
                 Lower Brier is better, always saying 50% gives 0.25. The lines are made from what was known before each game: {report.line_rule}
             </p>
+        </section>
+    )
+}
+
+// the model's live track record: its logged predictions for real upcoming games, graded once they're played
+function LiveSection({ live }: { live: LiveReport }) {
+
+    const graded = live.total.model.samples;
+    const day = (d: string) => new Date(d).toLocaleDateString("fi-FI");
+
+    return (
+        <section className="flex flex-col gap-5 bg-zinc-900 border border-zinc-800 rounded-xl p-4">
+            <div className="flex flex-col">
+                <h2 className="text-lg font-semibold">Live track record</h2>
+                <p className="text-sm text-zinc-500">
+                    {live.first_game ? `Since ${day(live.first_game)}` : "Not started"}
+                    {live.last_graded && ` · graded up to ${day(live.last_graded)}`}
+                    {` · ${live.pending.toLocaleString()} waiting for their game`} · model {live.model}
+                </p>
+            </div>
+            <p className="max-w-3xl text-sm text-zinc-400">
+                Every day the model's chances for the upcoming games are saved before tip-off, with {live.compare_to}'s
+                next to them, and graded after the games. The same bets as the backtest: rotation players, three lines per stat
+                around their last 20 average. Nothing here was known when the chances were made.
+            </p>
+
+            {graded === 0 ?
+                <p className="text-sm text-zinc-500">
+                    Nothing graded yet. The first predictions are graded after their games are played and synced.
+                </p> :
+                <>
+                    {graded < LIVE_FEW &&
+                        <p className="text-sm text-amber-400">
+                            Only {graded.toLocaleString()} graded bets so far: a few game days. Give it a couple of weeks before reading much into it.
+                        </p>
+                    }
+                    <ModelComparison total={live.total} groups={live.groups} compareTo={live.compare_to} />
+                </>
+            }
         </section>
     )
 }
@@ -493,6 +548,7 @@ function AccuracyPage() {
                         <p className="text-zinc-500">The backtest hasn't been run yet.</p>
                     }
                     {calibration.model && <ModelSection report={calibration.model} />}
+                    <LiveSection live={calibration.live} />
                     <LegsSection legs={calibration.legs} signedIn={signedIn} />
                 </>
             }

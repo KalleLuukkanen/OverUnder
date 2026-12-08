@@ -18,6 +18,12 @@ from ml.features import COMBOS, FEATURE_STATS, WINDOWS, build_features
 # the stats a model is trained for: every stat the prop checker offers, combos included
 TARGETS = ["pts", "reb", "ast", "fg3m", "fgm", "ftm", "stl", "blk", "tov", *COMBOS]
 
+# trained and in the accuracy report, but not answered live (the API) or logged: ftm tied with the hit rates
+# on 2025-26 (Brier 0.2222 vs 0.2230) and was 2-3.5 points too confident in every bucket, which would show
+# value in the odds that isn't there. Hit rates answer for these until a calibration step fixes them
+NOT_LIVE = {"ftm"}
+LIVE_TARGETS = [t for t in TARGETS if t not in NOT_LIVE]
+
 # step 3 showed recent seasons train better than all of them (the game has changed too much)
 TRAIN_FROM = "2018-19"
 

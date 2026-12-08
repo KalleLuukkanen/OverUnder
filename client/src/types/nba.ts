@@ -577,8 +577,20 @@ export type ModelReport = {
     created_at: string;
 };
 
+// the model's live track record: its logged predictions graded from the box scores (server/repositories/predictionRepository.ts)
+export type LiveReport = {
+    model: string;
+    compare_to: string;            // 'blend-v1'
+    first_game: string | null;     // the first logged game's date
+    last_graded: string | null;    // the newest graded game's date
+    pending: number;               // logged, game not played yet
+    total: ModelGroup;
+    groups: ModelGroup[];
+};
+
 export type Calibration = {
     backtest: BacktestReport | null;
     model: ModelReport | null;
+    live: LiveReport;
     legs: { all: LegsCalibration, mine: LegsCalibration | null };
 };
