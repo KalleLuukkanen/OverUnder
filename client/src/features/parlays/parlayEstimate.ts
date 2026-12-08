@@ -8,6 +8,14 @@ export const estimateLeg = (leg: ParlayLeg): LegEstimate => leg.estimate;
 // on the accuracy page), otherwise the hit rate blend; null if there's nothing to estimate from
 export const legChance = (leg: ParlayLeg): number | null => leg.model?.chance ?? leg.estimate.chance;
 
+// where a parlay's chance comes from, a short label under it: every leg from the model, none or some
+export const chanceSource = (legs: ParlayLeg[]) => {
+    const modelLegs = legs.filter((l) => l.model).length;
+    if (modelLegs === legs.length) return "ML model";
+    if (modelLegs === 0) return "blended hit rates";
+    return `ML model on ${modelLegs} of ${legs.length} legs, hit rates on the rest`;
+};
+
 // true once the leg's game is played and it has a result
 export const isSettled = (leg: ParlayLeg) => leg.status !== "pending" && leg.status !== "no_game";
 

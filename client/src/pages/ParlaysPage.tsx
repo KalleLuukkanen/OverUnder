@@ -8,7 +8,7 @@ import type { NbaHitRateSplit, Parlay, ParlayLeg, ParlayLegStatus } from "../typ
 import Loading from "../components/Loading";
 import SignInPrompt from "../components/SignInPrompt";
 import { gameDateTime } from "../utils/nbaGame";
-import { estimateParlay, isSettled, percent } from "../features/parlays/parlayEstimate";
+import { chanceSource, estimateParlay, isSettled, percent } from "../features/parlays/parlayEstimate";
 import EstimateInfo from "../features/parlays/EstimateInfo";
 import { legBet, legOutcome } from "../features/parlays/legLabels";
 import { withBet } from "../utils/betParams";
@@ -221,7 +221,7 @@ function ParlayCard({ parlay, onChange }: { parlay: Parlay, onChange: () => void
                         <span className="text-xs text-zinc-500">
                             {!open ? "before the games" :
                                 parlay.legs.some(isSettled) && liveChance !== null ? `now ${percent(liveChance)}` :
-                                "blended hit rates"}
+                                chanceSource(parlay.legs)}
                         </span>
                     </div>
                     <label className="flex flex-col gap-1">

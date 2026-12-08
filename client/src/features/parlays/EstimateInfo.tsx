@@ -45,6 +45,8 @@ function EstimateInfo({ legs }: { legs: ParlayLeg[] }) {
     }, [open]);
 
     const total = estimateParlay(legs);
+    const anyModel = legs.some((l) => l.model);
+    const anyBlend = legs.some((l) => !l.model);
 
     return (
         <div
@@ -73,21 +75,29 @@ function EstimateInfo({ legs }: { legs: ParlayLeg[] }) {
                     aria-label="Estimated chance explained"
                 >
                     <p className="font-semibold text-zinc-100">How the chance is estimated</p>
+                    {/* only the methods this parlay's legs use are explained */}
                     <ol className="flex flex-col gap-1.5 list-decimal pl-4 text-zinc-400">
+                        {anyModel &&
+                            <li>
+                                Legs marked Model use the ML model's chance, saved when the leg was added.
+                                It predicts the number from recent form, minutes, rest and the opponent's defense.
+                            </li>
+                        }
+                        {anyBlend &&
+                            <>
+                                <li>
+                                    Legs marked Hit rates blend their hit rates over the last 10 games, this season and vs the opponent,
+                                    weighted as shown below. Missing samples are left out.
+                                    {anyModel && " These are team bets, stats without a model, or legs added before the model."}
+                                </li>
+                                <li>
+                                    Small samples are pulled toward 50% by counting one extra hit and one extra miss,
+                                    so 10/10 becomes 92%, not a sure thing.
+                                </li>
+                            </>
+                        }
                         <li>
-                            Player props use the ML model's chance when it has one, saved when the leg was added.
-                            It predicts the number from recent form, minutes, rest and the opponent's defense.
-                        </li>
-                        <li>
-                            Other legs blend their hit rates over the last 10 games, this season and vs the opponent,
-                            weighted as shown below. Missing samples are left out.
-                        </li>
-                        <li>
-                            Small samples are pulled toward 50% by counting one extra hit and one extra miss,
-                            so 10/10 becomes 92%, not a sure thing.
-                        </li>
-                        <li>
-                            Only games before each leg's game count, so the estimate stays the same after the game is played.
+                            Only games before each leg's game count, so the chance stays the same after the game is played.
                         </li>
                         <li>
                             The legs are multiplied together as if independent. Legs from the same game often
@@ -110,10 +120,12 @@ function EstimateInfo({ legs }: { legs: ParlayLeg[] }) {
                                     </span>
                                     {leg.model ?
                                         <span className="text-xs text-zinc-500 tabular-nums">
-                                            Model: expects {leg.model.mean.toFixed(1)} {short} → {percent(leg.model.chance)}
-                                            {e.chance !== null && ` · hit rate blend ${percent(e.chance)}`}
+                                            <span className="text-sky-400">Model</span>: expects {leg.model.mean.toFixed(1)} {short} → {percent(leg.model.chance)}
+                                            {e.chance !== null && ` · hit rates would say ${percent(e.chance)}`}
                                         </span> :
-                                        <span className="text-xs text-zinc-500 tabular-nums">{blend}</span>
+                                        <span className="text-xs text-zinc-500 tabular-nums">
+                                            <span className="text-zinc-300">Hit rates</span>: {blend}
+                                        </span>
                                     }
                                 </li>
                             );
