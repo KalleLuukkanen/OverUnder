@@ -81,7 +81,7 @@ function NBAGame() {
                     <NBAGameTeam team_id={game.away_team_id} opp_team_id={game.home_team_id} opp_team={game.home_team} />
                     <NBAGameTeam team_id={game.home_team_id} opp_team_id={game.away_team_id} opp_team={game.away_team} />
                 </div>
-                <HitRate team1_id={game.home_team_id} team2_id={game.away_team_id} />
+                <HitRate team1_id={game.home_team_id} team2_id={game.away_team_id} game_id={game.id} />
             </div>
         )
     } else {

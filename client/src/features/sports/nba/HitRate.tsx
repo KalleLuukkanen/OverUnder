@@ -11,6 +11,7 @@ import TeammateSplits from "./TeammateSplits";
 import AddToParlay from "../../parlays/AddToParlay";
 import useWatchlist from "../../watchlist/useWatchlist";
 import BetValue from "../../props/BetValue";
+import ModelChance from "./ModelChance";
 import OddsField from "../../props/OddsField";
 import { parseOdds, readOdds } from "../../../utils/odds";
 import WatchPicks from "../../watchlist/WatchPicks";
@@ -21,7 +22,8 @@ import useStableSetSearchParams from "../../../utils/useStableSetSearchParams";
 // the checked prop goes to the url (?team=...&player=...&stat=...) and is checked again when the page opens,
 // so signing in to save it to a parlay comes back to the same result
 // members can pick their watched players of these two teams, and star the picked one
-function HitRate({ team1_id, team2_id }: { team1_id: number, team2_id?: number }) {
+// game_id = the page's game (team1 at home), the ML model's chance is shown when it's the player's next game
+function HitRate({ team1_id, team2_id, game_id }: { team1_id: number, team2_id?: number, game_id?: string }) {
 
     const watch = useWatchlist();
 
@@ -283,6 +285,16 @@ function HitRate({ team1_id, team2_id }: { team1_id: number, team2_id?: number }
                     }
                     {result && resultPlayer !== null &&
                         <HitRateResult result={result}>
+                            {game_id &&
+                                <ModelChance
+                                    player_id={resultPlayer}
+                                    stat={result.stat}
+                                    line={result.line}
+                                    side={result.side}
+                                    opponent={opponent ? { game_id, abbreviation: opponent.abbreviation, home: rosterSelected === team1_id } : null}
+                                    onlyGame={game_id}
+                                />
+                            }
                             <BetValue hit_rate={result.hit_rate} games={result.games} odds={parseOdds(odds)} />
                             <HitRateSplits player_id={resultPlayer} result={result} opponent_id={opponent?.id} />
                             <TeammateSplits player_id={resultPlayer} result={result} />

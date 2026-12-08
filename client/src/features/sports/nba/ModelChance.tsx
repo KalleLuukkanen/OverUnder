@@ -9,12 +9,14 @@ const percent = (chance: number) => `${(chance * 100).toFixed(1)}%`;
 
 // the ML model's chance of the checked prop in the player's next game, next to the hit rate
 // opponent = the next game's opponent from the checker, shown when it's the same game the model used
-function ModelChance({ player_id, stat, line, side, opponent }: {
+// onlyGame = a game page's game: the model only predicts the player's next game, so another game gets a note instead
+function ModelChance({ player_id, stat, line, side, opponent, onlyGame }: {
     player_id: number,
     stat: NbaStat,
     line: number,
     side: NbaSide,
     opponent: { game_id: string, abbreviation: string, home: boolean } | null,
+    onlyGame?: string,
 }) {
 
     const [data, setData] = useState<NbaModelChance | null>(null);
@@ -41,11 +43,15 @@ function ModelChance({ player_id, stat, line, side, opponent }: {
         return message ? <p className="text-sm text-zinc-500">Model: {message.charAt(0).toLowerCase() + message.slice(1).replace(/\.$/, "")}.</p> : null;
     }
 
+    const date = new Date(data.game.game_date).toLocaleDateString("fi-FI");
+    if (onlyGame && data.game.game_id !== onlyGame) {
+        return <p className="text-sm text-zinc-500">Model: only for the player's next game ({date}), not this one.</p>;
+    }
+
     const chance = side === "over" ? data.over : data.under;
     const good = chance >= 0.5;
     const short = STATS.find((s) => s.value === stat)?.short ?? stat;
     const sameGame = opponent?.game_id === data.game.game_id;
-    const date = new Date(data.game.game_date).toLocaleDateString("fi-FI");
 
     return (
         <div className="flex flex-col gap-2 p-3 rounded-lg border border-zinc-800 bg-zinc-950/40">
