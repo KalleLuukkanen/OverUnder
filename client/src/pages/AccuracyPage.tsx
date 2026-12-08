@@ -348,7 +348,7 @@ function ModelSection({ report }: { report: ModelReport }) {
                 </p>
             </div>
             <p className="max-w-3xl text-sm text-zinc-400">
-                The model (LightGBM, one per stat) predicts the number from recent form, minutes, rest, the opponent's defense and which teammates are out,
+                The model (LightGBM, one per stat) predicts the number from recent form, minutes, rest, the opponent's defense and which teammates are out or back from injury,
                 and turns it into a chance for the line. It's trained on seasons from {report.model.train_from} that come before {season},
                 so it never saw these games. Both ways are scored on the very same bets.
             </p>

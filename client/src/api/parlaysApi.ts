@@ -4,7 +4,8 @@ import type { NbaSide, NbaStat, NbaTeamMarket, Parlay } from "../types/nba";
 // a new leg: a player prop or a team bet (win and spread need no side, win no line)
 // odds = the leg's decimal odds if the user gave them
 export type NewLeg =
-    | { player_id: number, stat: NbaStat, line: number, side: NbaSide, odds?: number | null }
+    // out / back = the who's out picked in the prop checker, the model's chance saved with the leg uses it
+    | { player_id: number, stat: NbaStat, line: number, side: NbaSide, odds?: number | null, out?: number[], back?: number[] }
     | { team_id: number, market: NbaTeamMarket, line: number, side: NbaSide, odds?: number | null };
 
 // member's parlays with legs, results and hit rates, newest first (401 if not signed in)

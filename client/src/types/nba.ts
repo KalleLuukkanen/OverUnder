@@ -187,7 +187,28 @@ export type NbaModelChance = {
         opponent_id: number;
         is_home: boolean;
     };
+    custom: boolean;               // true = uses the who's-out the user picked, false = the model's own guess
+    can_mark_back: boolean;        // the model knows about teammates back from a long absence
+    teammates: NbaRotationMate[];  // the player's rotation teammates, most minutes first
 };
+
+// a rotation teammate (20+ min a game lately) for the who's-out toggle
+export type NbaRotationMate = {
+    player_id: number;
+    name: string;
+    minutes: number;               // average over his last 10 games
+    pts: number;
+    out: boolean;                  // counted out in this answer
+    out_default: boolean;          // the model's guess: he missed the team's latest game
+    long_out: boolean;             // out 10+ team games: already in the recent numbers, can't be toggled
+    games_out: number;             // team games missed in a row
+    back: boolean;                 // back from a long absence, counted as playing in this answer
+    back_default: boolean;         // the model's guess: back and played the team's latest game
+};
+
+// who's out and who's back for the model, picked with the toggle (null = the model's own guess)
+// out = rotation teammates out, back = long-term absentees playing again
+export type NbaLineup = { out: number[], back: number[] };
 
 // one sample of a prop's hit rate splits, e.g. 'Last 5' or 'Home (2026-27)'
 export type NbaHitRateSplit = {

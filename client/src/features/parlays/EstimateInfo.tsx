@@ -80,7 +80,7 @@ function EstimateInfo({ legs }: { legs: ParlayLeg[] }) {
                         {anyModel &&
                             <li>
                                 Legs marked Model use the ML model's chance, saved when the leg was added.
-                                It predicts the number from recent form, minutes, rest, the opponent's defense and which teammates are out.
+                                It predicts the number from recent form, minutes, rest, the opponent's defense and which teammates are out or back from injury.
                             </li>
                         }
                         {anyBlend &&

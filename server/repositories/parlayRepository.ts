@@ -431,8 +431,10 @@ const ruleConflict = async (parlay_id: number, newLeg: Omit<RuleLeg, "home_team_
 
 // the ML model's chance of a player prop's side, for saving with the leg; null if there's none
 // only when the model's next game is the leg's game (it predicts nothing else), a short wait so adding stays quick
-const modelChanceOf = async (player_id: number, stat: string, line: number, side: Side, game_id: string) => {
-    const answer = await getModelChance(player_id, stat, line, 3000);
+// lineup = the who's out / back the user picked in the prop checker, so the leg keeps the chance they saw
+type Lineup = { out?: number[], back?: number[] };
+const modelChanceOf = async (player_id: number, stat: string, line: number, side: Side, game_id: string, lineup: Lineup) => {
+    const answer = await getModelChance(player_id, stat, line, { timeoutMs: 3000, ...lineup });
     if (!answer.ok || answer.data.game.game_id !== game_id) return null;
     return { name: answer.data.model, chance: side === "over" ? answer.data.over : answer.data.under, mean: answer.data.mean };
 };
@@ -440,12 +442,12 @@ const modelChanceOf = async (player_id: number, stat: string, line: number, side
 // adds a player prop to the parlay, tied to the player's next game (odds = the leg's decimal odds, optional)
 // the model's chance is saved with it when the model has one
 // returns the new id, or the reason it can't be added
-const addLeg = async (parlay_id: number, player_id: number, stat: string, line: number, side: Side, odds: number | null) => {
+const addLeg = async (parlay_id: number, player_id: number, stat: string, line: number, side: Side, odds: number | null, lineup: Lineup = {}) => {
     const game_id = await nextGameOfPlayer(player_id);
     if (!game_id) return { error: "This player has no upcoming game to bet on" };
     const conflict = await ruleConflict(parlay_id, { game_id, player_id, stat, team_id: null, market: null });
     if (conflict) return { error: conflict };
-    const model = await modelChanceOf(player_id, stat, line, side, game_id);
+    const model = await modelChanceOf(player_id, stat, line, side, game_id, lineup);
     const result = await sql`
         INSERT INTO parlay_leg (parlay_id, player_id, game_id, stat, line, side, odds, model, model_chance, model_mean)
         VALUES (${parlay_id}, ${player_id}, ${game_id}, ${stat}, ${line}, ${side}, ${odds},

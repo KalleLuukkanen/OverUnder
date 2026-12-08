@@ -14,7 +14,7 @@ import lightgbm as lgb
 import pandas as pd
 
 from ml.baseline import mae, split
-from ml.features import ABSENCE_FEATURES, COMBOS, FEATURE_STATS, WINDOWS, build_features
+from ml.features import ABSENCE_FEATURES, COMBOS, RETURN_FEATURES, FEATURE_STATS, WINDOWS, build_features
 
 # the stats a model is trained for: every stat the prop checker offers, combos included
 TARGETS = ["pts", "reb", "ast", "fg3m", "fgm", "ftm", "stl", "blk", "tov", *COMBOS]
@@ -49,15 +49,21 @@ FEATURES_V1 = [
 # lgbm-v2: the same + who's out on the player's team. Beat v1 on 2025-26 (Brier 0.2071 -> 0.2055, ml.compare)
 FEATURES_V2 = [*FEATURES_V1, *ABSENCE_FEATURES]
 
+# lgbm-v3: the same + teammates back from a long absence (their recent numbers were made without him)
+# a small gain over v2 on 2025-26 (Brier 0.2055 -> 0.2054, on bets with a teammate back 0.2023 -> 0.2018, ml.compare)
+# and it lets the who's-out toggle mark a long-injured teammate back
+FEATURES_V3 = [*FEATURES_V2, *RETURN_FEATURES]
+
 # every version's features and folder (each folder has its models and alphas.json)
 VERSIONS = {
     "lgbm-v1": (FEATURES_V1, MODELS_ROOT),
     "lgbm-v2": (FEATURES_V2, MODELS_ROOT / "v2"),
+    "lgbm-v3": (FEATURES_V3, MODELS_ROOT / "v3"),
 }
 
 # the live model: the API, the prediction log, the evaluation report and training without --version use it
 # saved with every answer and report, like blend-v1 for the old estimator, so they can be told apart
-MODEL_NAME = "lgbm-v2"
+MODEL_NAME = "lgbm-v3"
 FEATURES, MODEL_DIR = VERSIONS[MODEL_NAME]
 
 # LightGBM settings, sensible defaults for ~100k rows

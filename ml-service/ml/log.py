@@ -156,4 +156,4 @@ if __name__ == "__main__":
 
     models = {t: lgb.Booster(model_file=str(MODEL_DIR / f"{t}.txt")) for t in LIVE_TARGETS}
     alphas = json.loads(ALPHAS_FILE.read_text())
-    print(f"{log_predictions(next_game_features(), models, alphas)} predictions logged")
+    print(f"{log_predictions(next_game_features()[0], models, alphas)} predictions logged")

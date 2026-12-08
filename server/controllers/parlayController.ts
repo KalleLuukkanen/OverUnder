@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from "express";
 import * as parlayRepository from "../repositories/parlayRepository.js";
 import { isStat } from "../repositories/nba/nbaPlayerGamesRepository.js";
 import { isMarket, MARKETS } from "../repositories/nba/nbaTeamPropsRepository.js";
+import { parseOut } from "../mlClient.js";
 
 const MAX_PARLAYS = 100;
 const MAX_LEGS = 15;
@@ -100,7 +101,7 @@ const deleteParlay = async (req: Request, res: Response) => {
     return res.status(204).end();
 };
 
-// add a player prop { player_id, stat, line, side, odds? } or a team bet { team_id, market, line?, side?, odds? },
+// add a player prop { player_id, stat, line, side, odds?, out?, back? } or a team bet { team_id, market, line?, side?, odds? },
 // tied to the player's / team's next game. Legs that clash with one already in the parlay are refused
 const addLeg = async (req: Request, res: Response) => {
     const parlay_id = await ownedParlayId(req, res);
@@ -139,13 +140,19 @@ const addLeg = async (req: Request, res: Response) => {
     if (odds === undefined) {
         return res.status(400).json({ error: "Invalid odds, expected decimal odds like 1.85" });
     }
+    // a player prop's who's-out from the prop checker (teammates the user marked out), for the model's chance
+    const out = isTeam ? undefined : parseOut(body.out);
+    const back = isTeam ? undefined : parseOut(body.back);
+    if (out === null || back === null) {
+        return res.status(400).json({ error: "Invalid list of players out or back" });
+    }
     if (await parlayRepository.countLegs(parlay_id) >= MAX_LEGS) {
         return res.status(400).json({ error: `A parlay can have at most ${MAX_LEGS} legs` });
     }
 
     const result = isTeam ?
         await parlayRepository.addTeamLeg(parlay_id, body.team_id, body.market, line, side, odds) :
-        await parlayRepository.addLeg(parlay_id, body.player_id, body.stat, line, side, odds);
+        await parlayRepository.addLeg(parlay_id, body.player_id, body.stat, line, side, odds, { out, back });
     if ("error" in result) {
         return res.status(400).json({ error: result.error });
     }

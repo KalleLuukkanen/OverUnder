@@ -10,7 +10,7 @@ import psycopg
 import pandas as pd
 
 from ml.data import read_sql, load_player_games
-from ml.features import add_features
+from ml.features import ABSENCE_FEATURES, absence_sums, add_features, next_game_rotation
 
 # how far back the played games are loaded: the last 20 games, this season's average and
 # the opponent's last 10 games all fit in it, also early in a new season (last season's end is in)
@@ -52,8 +52,26 @@ def data_freshness() -> dict:
     return {"missing_games": missing, "latest_box_score": latest}
 
 
+# the names for the who's-out toggle
+NAMES_SQL = "SELECT id AS player_id, name FROM nba_player"
+
+
+# the absence features of the next game from the rotation's out players, leaving out the player himself
+# add_absence_features gives every player of a team the same numbers, so a player who missed the team's latest
+# game would be counted as missing in his own row too; training never saw that (his row = a game he played)
+def next_game_absence(rows: pd.DataFrame, rotation: pd.DataFrame) -> pd.DataFrame:
+    # every next-game row paired with the out players of its team, then the player himself dropped
+    pairs = rows[["player_id", "team_id"]].merge(rotation[rotation["out"]], on="team_id", suffixes=("", "_out"))
+    pairs = pairs[pairs["player_id"] != pairs["player_id_out"]]
+    sums = absence_sums(pairs, ["player_id"])
+    rows = rows.drop(columns=ABSENCE_FEATURES).merge(sums, on="player_id", how="left")
+    rows[ABSENCE_FEATURES] = rows[ABSENCE_FEATURES].fillna(0).astype("float32")  # nobody out = 0
+    return rows
+
+
 # one row per player with an upcoming game: the game's info + every model input, player_id as the index
-def next_game_features() -> pd.DataFrame:
+# and each team's rotation for its next game (next_game_rotation + names), for the who's-out toggle
+def next_game_features() -> tuple[pd.DataFrame, pd.DataFrame]:
     played = load_player_games(since_days=HISTORY_DAYS)
     upcoming = read_sql(
         UPCOMING_SQL,
@@ -75,12 +93,16 @@ def next_game_features() -> pd.DataFrame:
 
     # the game's id and start time (UTC, NaT if not known yet) come back with the features
     rows = df[df["is_next"]].merge(upcoming[["player_id", "game_id", "start_time"]], on="player_id")
-    return rows.set_index("player_id")
+
+    rotation = next_game_rotation(df)
+    rows = next_game_absence(rows, rotation)
+    rotation = rotation.merge(read_sql(NAMES_SQL, dtype={"player_id": "int32"}), on="player_id", how="left")
+    return rows.set_index("player_id"), rotation
 
 
 if __name__ == "__main__":
     print(data_freshness())
-    table = next_game_features()
-    print(f"{len(table)} players with an upcoming game")
+    table, rotation = next_game_features()
+    print(f"{len(table)} players with an upcoming game, {rotation['out'].sum()} rotation players out")
     # LeBron and a few others: pts_last10 / pts_season should look like their real numbers
     print(table[["game_id", "game_date", "opponent_id", "is_home", "pts_last10", "pts_season", "opp_pts_allowed", "rest_days"]].head(8))

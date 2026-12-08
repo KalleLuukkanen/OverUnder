@@ -4,7 +4,11 @@ Step 6: the models as a small web API. The Express server asks it for a prop's c
     uvicorn ml.api:app --host 0.0.0.0 --port 8001   # the ml-api service in compose.yaml runs this
 
     GET /players/{player_id}/chance?stat=pts&line=24.5
-      -> { mean: 23.1, over: 0.44, under: 0.56, push: 0, game: {...} }
+      -> { mean: 23.1, over: 0.44, under: 0.56, push: 0, game: {...}, teammates: [...] }
+    GET /players/{player_id}/chance?stat=pts&line=24.5&out=1629029,1628983
+      -> the same with those teammates out and the rest of the rotation playing (out= = everyone plays)
+    GET /players/{player_id}/chance?stat=pts&line=24.5&back=1630162
+      -> the same with a teammate out for long (long_out) playing again (models with the back_* features)
 """
 
 import json
@@ -17,6 +21,7 @@ from fastapi import FastAPI, HTTPException, Query
 from scipy.stats import nbinom
 
 from ml.evaluate import ALPHAS_FILE, nbinom_params
+from ml.features import ABSENCE_FEATURES, AVG_COLS, RETURN_FEATURES, ROTATION_MINUTES, absence_values
 from ml.log import log_predictions
 from ml.predict import data_freshness, next_game_features
 from ml.train import FEATURES, LIVE_TARGETS, MODEL_DIR, MODEL_NAME
@@ -26,12 +31,24 @@ REFRESH_SECONDS = 60 * 60
 
 app = FastAPI(title="OverUnder ML")
 
+# a comma-separated list of player ids in the query, empty = nobody
+IDS = r"^(\d+(,\d+)*)?$"
+
+# whether the live model knows about teammates back from a long absence (lgbm-v3 on): the toggle can mark them back
+CAN_MARK_BACK = all(f in FEATURES for f in RETURN_FEATURES)
+
+
+def parse_ids(value: str) -> set[int]:
+    return {int(i) for i in value.split(",") if i}
+
+
 # the trained models and their spreads, loaded once when the service starts
 MODELS = {t: lgb.Booster(model_file=str(MODEL_DIR / f"{t}.txt")) for t in LIVE_TARGETS}
 ALPHAS = json.loads(ALPHAS_FILE.read_text())
 
-# the latest next-game features, None until the first build is done
+# the latest next-game features and each team's rotation for that game, None until the first build is done
 _table = None
+_rotation = None
 # whether the box scores were up to date at that build (see data_freshness)
 _freshness = None
 
@@ -39,11 +56,13 @@ _freshness = None
 # builds the features right away and then once an hour, in a background thread
 # requests only read the latest table, so none of them waits for a build (a few seconds, longer while the sync writes)
 def refresh_loop():
-    global _table, _freshness
+    global _table, _rotation, _freshness
     while True:
         try:
             _freshness = data_freshness()
-            _table = next_game_features()  # swapping the whole table at once: a request never sees half of it
+            # swapping whole tables at once: a request never sees half of one
+            # (a request between these two lines may pair a new table with the old rotation, for an hour-old roster)
+            _table, _rotation = next_game_features()
             print(f"next-game features built: {len(_table)} players, data {_freshness}")
             # the live track record: today's and tomorrow's predictions, not while the data is behind
             # (a failed log is printed but doesn't stop the API from answering)
@@ -71,10 +90,14 @@ def health():
 
 # the chance of over / under the line in the player's next game
 @app.get("/players/{player_id}/chance")
-def chance(player_id: int, stat: str, line: float = Query(ge=0, le=300)):
+# out = the teammates the user says are out (comma-separated ids); without it the model's own guess:
+# who missed the team's latest game is still out. Only the rotation counts, like in training
+# back = long-term absentees the user says play again (only for a model with the back_* features)
+def chance(player_id: int, stat: str, line: float = Query(ge=0, le=300),
+           out: str | None = Query(None, pattern=IDS), back: str | None = Query(None, pattern=IDS)):
     if stat not in MODELS:
         raise HTTPException(404, "No model for this stat yet")
-    table, freshness = _table, _freshness
+    table, rotation, freshness = _table, _rotation, _freshness
     if table is None:
         raise HTTPException(503, "The model is still starting")
     # recent games without box scores: the inputs would be wrong (old averages, too many rest days)
@@ -91,12 +114,38 @@ def chance(player_id: int, stat: str, line: float = Query(ge=0, le=300)):
     if row["min_last5"].isna().iloc[0]:
         raise HTTPException(404, "Not enough recent games for the model")
 
+    # the player's rotation teammates for the toggle, most minutes first; out_default = the model's own guess
+    game = row.iloc[0]
+    teammates = rotation[(rotation["team_id"] == game["team_id"]) & (rotation["player_id"] != player_id)]
+    # long-term absentees last: they're already in the recent numbers (out), or can be marked back
+    teammates = teammates.sort_values(["long_out", "avg_minutes"], ascending=[True, False])
+
+    # who's out and who's back in this answer: the model's guess, changed by what the user gave
+    # ids that aren't the player's teammates are ignored
+    custom = out is not None or (back is not None and CAN_MARK_BACK)
+    marked_out = teammates["out"]
+    if out is not None:
+        marked_out = teammates["player_id"].isin(parse_ids(out)) & ~teammates["long_out"]
+    is_back = teammates["back"] & ~marked_out  # back players play unless marked out
+    if back is not None and CAN_MARK_BACK:
+        is_back |= teammates["long_out"] & teammates["player_id"].isin(parse_ids(back))
+    if custom:
+        row = row.copy()
+        # only rotation players count as out, like in training (a player back on limited minutes doesn't)
+        is_out = marked_out & (teammates["avg_minutes"] >= ROTATION_MINUTES)
+        values = absence_values(teammates[is_out])
+        row[ABSENCE_FEATURES] = [values[f] for f in ABSENCE_FEATURES]
+        if CAN_MARK_BACK:
+            # what the team gets back: their averages from before the absence
+            pre = teammates.loc[is_back, [f"pre_{c}" for c in AVG_COLS]]
+            values = absence_values(pre.set_axis(AVG_COLS, axis=1), prefix="back")
+            row[RETURN_FEATURES] = [values[f] for f in RETURN_FEATURES]
+
     mean = float(MODELS[stat].predict(row[FEATURES])[0])
     n, p = nbinom_params(mean, ALPHAS[stat])
     # over 24.5 = 25 or more; a whole line like 24 can also push (exactly 24)
     over = float(nbinom.sf(math.floor(line), n, p))           # P(X > floor(line))
     under = float(nbinom.cdf(math.ceil(line) - 1, n, p))     # P(X < line)
-    game = row.iloc[0]
     return {
         "model": MODEL_NAME,
         "player_id": player_id,
@@ -112,4 +161,22 @@ def chance(player_id: int, stat: str, line: float = Query(ge=0, le=300)):
             "opponent_id": int(game["opponent_id"]),
             "is_home": bool(game["is_home"]),
         },
+        # custom = the answer uses the user's who's-out instead of the model's guess
+        "custom": custom,
+        "can_mark_back": CAN_MARK_BACK,
+        "teammates": [
+            {
+                "player_id": int(t.player_id),
+                "name": t.name,
+                "minutes": round(float(t.avg_minutes), 1),
+                "pts": round(float(t.avg_pts), 1),
+                "out": bool(o),
+                "out_default": bool(t.out),
+                "long_out": bool(t.long_out),   # out longer than 10 team games, greyed out in the toggle
+                "games_out": int(t.games_out),  # team games missed in a row
+                "back": bool(b),                # back from a long absence and counted as playing
+                "back_default": bool(t.back),   # the model's guess: back and played the latest game
+            }
+            for t, o, b in zip(teammates.itertuples(), marked_out, is_back)
+        ],
     }

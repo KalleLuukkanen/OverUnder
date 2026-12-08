@@ -48,7 +48,9 @@ const getTeammateSplits = (playerId: number, bet: { stat: NbaStat; line: number;
     post<NbaTeammateSplits>(`/api/nba/players/${playerId}/hit-rate/teammates`, bet);
 
 // the ML model's chance of the prop in the player's next game (404 = no model for the stat or no upcoming game)
-const getModelChance = (playerId: number, bet: { stat: NbaStat; line: number }) =>
+// out = teammates marked out (ids, [] = everyone plays), back = long-term absentees playing again;
+// left out = the model's own guess
+const getModelChance = (playerId: number, bet: { stat: NbaStat; line: number; out?: number[]; back?: number[] }) =>
     post<NbaModelChance>(`/api/nba/players/${playerId}/model-chance`, bet);
 
 export {

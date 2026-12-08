@@ -17,7 +17,7 @@ function ModelChance({ state, stat, line, side, opponent, onlyGame }: {
     onlyGame?: string,
 }) {
 
-    const { data, message, loading } = state;
+    const { data, message, loading, refreshing } = state;
 
     if (loading) return <p className="text-sm text-zinc-500">Loading the model's chance...</p>;
     if (!data) {
@@ -35,7 +35,8 @@ function ModelChance({ state, stat, line, side, opponent, onlyGame }: {
     const sameGame = opponent?.game_id === data.game.game_id;
 
     return (
-        <div className="flex flex-col gap-2">
+        // dimmed while a new who's-out is being asked
+        <div className={`flex flex-col gap-2 transition-opacity ${refreshing ? "opacity-50" : ""}`} aria-busy={refreshing}>
             <div className="flex flex-wrap items-end gap-x-4 gap-y-1">
                 <span className={`text-5xl font-bold tabular-nums ${good ? "text-emerald-400" : "text-rose-400"}`}>
                     {percent(chance)}
@@ -50,7 +51,7 @@ function ModelChance({ state, stat, line, side, opponent, onlyGame }: {
             <p className="text-xs text-zinc-500">
                 ML model, next game{sameGame && opponent ? ` ${opponent.home ? "vs" : "@"} ${opponent.abbreviation}` : ""} on {date}.
                 {data.push > 0 && ` Push (exactly ${line}): ${percent(data.push)}.`}
-                {" "}From recent form, minutes, rest, the opponent's defense and which teammates are out.{" "}
+                {" "}From recent form, minutes, rest, the opponent's defense and which teammates are out or back from injury.{" "}
                 <Link className="text-sky-400 hover:underline" to="/accuracy">How accurate?</Link>
             </p>
         </div>

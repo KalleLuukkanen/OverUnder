@@ -1,9 +1,11 @@
-import type { NbaHitRate } from "../../../types/nba";
+import type { NbaHitRate, NbaLineup } from "../../../types/nba";
+import { useState } from "react";
 import SignInPrompt from "../../../components/SignInPrompt";
 import BetValue from "../../props/BetValue";
 import AddToParlay from "../../parlays/AddToParlay";
 import ModelChance from "./ModelChance";
 import useModelChance, { modelChanceOf } from "./useModelChance";
+import WhosOut from "./WhosOut";
 import HitRateSplits from "./HitRateSplits";
 import TeammateSplits from "./TeammateSplits";
 import RecentGames from "./RecentGames";
@@ -45,7 +47,11 @@ function PlayerPropResult({ player_id, result, odds, opponent, onlyGame }: {
     onlyGame?: string,
 }) {
 
-    const model = useModelChance(player_id, result.stat, result.line);
+    // who's out / back, picked with the toggle: kept for the player across lines and stats, null = the model's guess
+    // stored with the player it's for, so another player starts from the model's guess again
+    const [picked, setPicked] = useState<{ player_id: number, lineup: NbaLineup | null } | null>(null);
+    const lineup = picked?.player_id === player_id ? picked.lineup : null;
+    const model = useModelChance(player_id, result.stat, result.line, lineup);
 
     if (result.games === 0) {
         return result.older_hidden ?
@@ -71,6 +77,16 @@ function PlayerPropResult({ player_id, result, odds, opponent, onlyGame }: {
                 opponent={opponent}
                 onlyGame={onlyGame}
             />
+            {/* only with a chance for this game: the toggle changes that chance */}
+            {modelChance !== null && model.data &&
+                <WhosOut
+                    teammates={model.data.teammates}
+                    custom={model.data.custom}
+                    canMarkBack={model.data.can_mark_back}
+                    refreshing={model.refreshing}
+                    onChange={(next) => setPicked({ player_id, lineup: next })}
+                />
+            }
             {!model.loading &&
                 (modelChance !== null ?
                     <BetValue chance={modelChance} source="Model" odds={odds} /> :
@@ -78,7 +94,8 @@ function PlayerPropResult({ player_id, result, odds, opponent, onlyGame }: {
             }
             <HitRateSplits player_id={player_id} result={result} opponent_id={opponent?.id} />
             <TeammateSplits player_id={player_id} result={result} />
-            <AddToParlay leg={{ player_id, stat: result.stat, line: result.line, side: result.side, odds }} />
+            {/* the leg keeps the chance shown, with the who's-out picked */}
+            <AddToParlay leg={{ player_id, stat: result.stat, line: result.line, side: result.side, odds, ...lineup }} />
             <RecentGames result={result} />
         </div>
     )
