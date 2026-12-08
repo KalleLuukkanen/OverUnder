@@ -3,20 +3,18 @@ import { getHitRate } from "../../../api/nba/nbaPlayerGamesApi";
 import { getOne, getRoster } from "../../../api/nba/nbaTeamsApi";
 import { useCallback, useState, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
-import { LIMITS, readLimit, readLine, readSide, withBet } from "../../../utils/betParams";
+import { readLine, readSide, withBet } from "../../../utils/betParams";
 import { STATS } from "./hitRateStats";
-import HitRateResult from "./HitRateResult";
-import HitRateSplits from "./HitRateSplits";
-import TeammateSplits from "./TeammateSplits";
-import AddToParlay from "../../parlays/AddToParlay";
+import PlayerPropResult from "./PlayerPropResult";
 import useWatchlist from "../../watchlist/useWatchlist";
-import BetValue from "../../props/BetValue";
-import ModelChance from "./ModelChance";
 import OddsField from "../../props/OddsField";
 import { parseOdds, readOdds } from "../../../utils/odds";
 import WatchPicks from "../../watchlist/WatchPicks";
 import WatchStar from "../../watchlist/WatchStar";
 import useStableSetSearchParams from "../../../utils/useStableSetSearchParams";
+
+// how many latest games are loaded for the game list (5 shown at first), the splits cover the rest
+const GAMES = 20;
 
 // prop checker of a game page: pick either team's player, a stat and a line
 // the checked prop goes to the url (?team=...&player=...&stat=...) and is checked again when the page opens,
@@ -50,8 +48,6 @@ function HitRate({ team1_id, team2_id, game_id }: { team1_id: number, team2_id?:
     const [stat, setStat] = useState<NbaStat>(() => STATS.find((s) => s.value === initialParams.get("stat"))?.value ?? "pts");
     const [line, setLine] = useState(() => readLine(initialParams) ?? "");
     const [side, setSide] = useState<NbaSide>(() => readSide(initialParams));
-    const [limit, setLimit] = useState(() => readLimit(initialParams));
-    const [vsOpponent, setVsOpponent] = useState(() => initialParams.get("vs") === "1");
     const [odds, setOdds] = useState(() => readOdds(initialParams));   // bookmaker's decimal odds as typed, optional
 
     const [calculating, setCalculating] = useState(false);
@@ -107,19 +103,16 @@ function HitRate({ team1_id, team2_id, game_id }: { team1_id: number, team2_id?:
     // opponent is the team that isn't selected, undefined if there's only one team
     const opponent = rosterSelected === team1_id ? team2 : team1;
 
-    // checks the prop and puts it in the url (opponent_id = only games vs the other team)
-    const check = useCallback(async (
-        bet: { team_id: number, player_id: number, stat: NbaStat, line: number, side: NbaSide, limit: number, odds: number | null },
-        opponent_id?: number,
-    ) => {
+    // checks the prop and puts it in the url
+    const check = useCallback(async (bet: { team_id: number, player_id: number, stat: NbaStat, line: number, side: NbaSide, odds: number | null }) => {
         setCalculating(true);
         setErrorMessage("");
         try {
-            const res = await getHitRate(bet.player_id, { stat: bet.stat, line: bet.line, side: bet.side, limit: bet.limit }, opponent_id);
+            const res = await getHitRate(bet.player_id, { stat: bet.stat, line: bet.line, side: bet.side, limit: GAMES });
             setResult(res);
             setResultPlayer(bet.player_id);
             setSearchParams((params) => withBet(params, {
-                team: bet.team_id, player: bet.player_id, stat: bet.stat, line: bet.line, side: bet.side, last: bet.limit, vs: opponent_id !== undefined, odds: bet.odds,
+                team: bet.team_id, player: bet.player_id, stat: bet.stat, line: bet.line, side: bet.side, odds: bet.odds,
             }), { replace: true });
         } catch {
             setResult(null);
@@ -132,10 +125,7 @@ function HitRate({ team1_id, team2_id, game_id }: { team1_id: number, team2_id?:
     const calculate = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!playerSelected || line === "") return;
-        await check(
-            { team_id: rosterSelected, player_id: playerSelected, stat, line: Number(line), side, limit, odds: parseOdds(odds) },
-            vsOpponent && opponent ? opponent.id : undefined,
-        );
+        await check({ team_id: rosterSelected, player_id: playerSelected, stat, line: Number(line), side, odds: parseOdds(odds) });
     };
 
     // a prop in the url (e.g. back from signing in): check it again once the rosters are loaded
@@ -145,12 +135,9 @@ function HitRate({ team1_id, team2_id, game_id }: { team1_id: number, team2_id?:
         const urlStat = STATS.find((s) => s.value === initialParams.get("stat"))?.value;
         const urlLine = readLine(initialParams);
         if (loading || !player_id || !urlStat || urlLine === null) return;
-        const other = initialTeam === team1_id ? team2_id : team1_id;
-        check(
-            { team_id: initialTeam, player_id, stat: urlStat, line: Number(urlLine), side: readSide(initialParams), limit: readLimit(initialParams), odds: parseOdds(initialParams.get("odds")) },
-            initialParams.get("vs") === "1" && other ? other : undefined,
-        );
-    }, [loading, initialParams, initialTeam, team1_id, team2_id, check]);
+        // old links may still have last= and vs=, the splits show those samples now
+        check({ team_id: initialTeam, player_id, stat: urlStat, line: Number(urlLine), side: readSide(initialParams), odds: parseOdds(initialParams.get("odds")) });
+    }, [loading, initialParams, initialTeam, check]);
 
     if (loading) return <p className="text-zinc-400">Loading hit rate...</p>;
 
@@ -245,30 +232,7 @@ function HitRate({ team1_id, team2_id, game_id }: { team1_id: number, team2_id?:
                             />
                         </label>
                         <OddsField value={odds} onChange={setOdds} control={control} label={label} />
-                        <label className="flex flex-col gap-1">
-                            <span className={label}>Last games</span>
-                            <select
-                                className={control}
-                                value={limit}
-                                onChange={(e) => setLimit(Number(e.target.value))}
-                            >
-                                {LIMITS.map((n) => (
-                                    <option key={n} value={n}>{n}</option>
-                                ))}
-                            </select>
-                        </label>
                     </div>
-                    {opponent &&
-                        <label className="flex items-center gap-2 text-sm text-zinc-300 cursor-pointer w-fit">
-                            <input
-                                className="accent-sky-500 w-4 h-4"
-                                type="checkbox"
-                                checked={vsOpponent}
-                                onChange={(e) => setVsOpponent(e.target.checked)}
-                            />
-                            <span>Only games against {opponent.name}</span>
-                        </label>
-                    }
                     <button
                         className="mt-1 bg-sky-500 hover:bg-sky-400 text-on-accent font-medium rounded-md px-4 py-2 cursor-pointer disabled:bg-zinc-700 disabled:text-zinc-400 disabled:cursor-not-allowed"
                         type="submit"
@@ -281,25 +245,16 @@ function HitRate({ team1_id, team2_id, game_id }: { team1_id: number, team2_id?:
                 <div className="flex flex-col gap-3 md:border-l md:border-zinc-800 md:pl-6">
                     {errorMessage && <p className="text-rose-400">{errorMessage}</p>}
                     {!result && !errorMessage &&
-                        <p className="text-zinc-500">Choose a player, stat and line to see how often it would have hit.</p>
+                        <p className="text-zinc-500">Choose a player, stat and line to see the model's chance, the hit rates over different samples and the latest games.</p>
                     }
                     {result && resultPlayer !== null &&
-                        <HitRateResult result={result}>
-                            {game_id &&
-                                <ModelChance
-                                    player_id={resultPlayer}
-                                    stat={result.stat}
-                                    line={result.line}
-                                    side={result.side}
-                                    opponent={opponent ? { game_id, abbreviation: opponent.abbreviation, home: rosterSelected === team1_id } : null}
-                                    onlyGame={game_id}
-                                />
-                            }
-                            <BetValue hit_rate={result.hit_rate} games={result.games} odds={parseOdds(odds)} />
-                            <HitRateSplits player_id={resultPlayer} result={result} opponent_id={opponent?.id} />
-                            <TeammateSplits player_id={resultPlayer} result={result} />
-                            <AddToParlay leg={{ player_id: resultPlayer, stat: result.stat, line: result.line, side: result.side, odds: parseOdds(odds) }} />
-                        </HitRateResult>
+                        <PlayerPropResult
+                            player_id={resultPlayer}
+                            result={result}
+                            odds={parseOdds(odds)}
+                            opponent={opponent && game_id ? { id: opponent.id, game_id, abbreviation: opponent.abbreviation, home: rosterSelected === team1_id } : null}
+                            onlyGame={game_id}
+                        />
                     }
                 </div>
             </form>

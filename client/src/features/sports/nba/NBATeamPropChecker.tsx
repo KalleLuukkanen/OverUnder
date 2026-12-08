@@ -371,7 +371,7 @@ function NBATeamPropChecker() {
                 }
                 {result && team ?
                     <TeamHitRateResult team={team} result={result}>
-                        <BetValue hit_rate={result.hit_rate} games={result.games} odds={parseOdds(odds)} />
+                        <BetValue chance={result.hit_rate === null ? null : result.hit_rate / 100} source="Hit rate" games={result.games} odds={parseOdds(odds)} />
                         <TeamHitRateSplits team_id={team.id} result={result} opponent_id={nextOpponent?.id} />
                         <TeamPlayerSplits team_id={team.id} result={result} />
                         <AddToParlay leg={{ team_id: team.id, market: result.market, line: result.line, side: result.side, odds: parseOdds(odds) }} />
