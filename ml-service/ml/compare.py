@@ -3,7 +3,7 @@ lgbm-v2 (+ teammate absences) against lgbm-v1 and blend-v1, on the same 2025-26 
 v2's spreads (alphas) are fitted on the valid seasons like v1's, and saved to models/v2/alphas.json.
 Also scored on the bets where a teammate was out, where v2 should make the difference.
 
-    python -m ml.compare   # needs python -m ml.train --v2 first
+    python -m ml.compare   # needs both versions trained (python -m ml.train --version lgbm-v1 / lgbm-v2)
 """
 
 import json
@@ -13,15 +13,20 @@ import numpy as np
 import pandas as pd
 
 from ml.baseline import split
-from ml.evaluate import (ALPHAS, ALPHAS_FILE, COMPARE_SEASON, LOAD_FROM, blend_v1, brier, eligible_rows,
+from ml.evaluate import (ALPHAS, COMPARE_SEASON, LOAD_FROM, blend_v1, brier, eligible_rows,
                          games_in_window, make_bets, model_chance, picks_hit)
 from ml.features import build_features
-from ml.train import FEATURES, FEATURES_V2, LIVE_TARGETS, MODEL_DIR, V2_DIR
+from ml.train import LIVE_TARGETS, VERSIONS
 
 
 # the spread that scores best on the valid bets (like ml.evaluate)
 def fit_alpha(mu: np.ndarray, bets: pd.DataFrame) -> float:
     return min(ALPHAS, key=lambda a: brier(model_chance(mu, bets["line"].to_numpy(), a), bets["hit"].to_numpy()))
+
+
+# the two versions compared: features and folder of each
+FEATURES_V1, V1_DIR = VERSIONS["lgbm-v1"]
+FEATURES_V2, V2_DIR = VERSIONS["lgbm-v2"]
 
 
 if __name__ == "__main__":
@@ -35,12 +40,12 @@ if __name__ == "__main__":
     valid_rows = eligible_rows(df, season.isin(valid["season"].astype(str).unique()), window_games)
     test_rows = eligible_rows(df, season == COMPARE_SEASON, window_games)
 
-    v1_alphas = json.loads(ALPHAS_FILE.read_text())
+    v1_alphas = json.loads((V1_DIR / "alphas.json").read_text())
     v2_alphas = {}
     rows = []
     every = {"v1": [], "v2": [], "blend": [], "hit": [], "out": []}
     for t in LIVE_TARGETS:
-        v1 = lgb.Booster(model_file=str(MODEL_DIR / f"{t}.txt"))
+        v1 = lgb.Booster(model_file=str(V1_DIR / f"{t}.txt"))
         v2 = lgb.Booster(model_file=str(V2_DIR / f"{t}.txt"))
 
         vb = make_bets(df, valid_rows, t)
@@ -49,7 +54,7 @@ if __name__ == "__main__":
         tb = make_bets(df, test_rows, t)
         x = df.loc[tb["row"]]
         lines, hit = tb["line"].to_numpy(), tb["hit"].to_numpy()
-        c1 = model_chance(v1.predict(x[FEATURES]), lines, v1_alphas[t])
+        c1 = model_chance(v1.predict(x[FEATURES_V1]), lines, v1_alphas[t])
         c2 = model_chance(v2.predict(x[FEATURES_V2]), lines, v2_alphas[t])
         cb = blend_v1(df, tb, t, start_year)
         out = x["missing_count"].to_numpy() > 0  # a rotation teammate was out

@@ -4,7 +4,7 @@ Saves the models to ml-service/models/{stat}.txt for the API later.
 
     python -m ml.train            # every stat
     python -m ml.train fgm ftm    # only these, the other models stay as they are
-    python -m ml.train --v2       # lgbm-v2 (+ teammate absences) into models/v2, v1 stays live
+    python -m ml.train --version lgbm-v1   # another version than the live one (MODEL_NAME)
 """
 
 import sys
@@ -33,14 +33,11 @@ TRAIN_FROM = "2018-19"
 # in 2017-18 loses a few older games from his first 2018-19 averages
 LOAD_FROM = "2017-18"
 
-MODEL_DIR = Path(__file__).resolve().parent.parent / "models"
+MODELS_ROOT = Path(__file__).resolve().parent.parent / "models"
 
-# saved with every answer and report, like blend-v1 for the old estimator, so they can be told apart when it changes
-MODEL_NAME = "lgbm-v1"
-
-# every model gets every feature: a tree picks what helps by itself,
+# lgbm-v1's features. Every model gets every feature: a tree picks what helps by itself,
 # e.g. fga_last10 can help pts and opp_reb_allowed can help pra
-FEATURES = [
+FEATURES_V1 = [
     *[f"{s}_last{w}" for s in FEATURE_STATS for w in WINDOWS],
     *[f"{s}_season" for s in FEATURE_STATS],
     *[f"opp_{s}_allowed" for s in FEATURE_STATS],
@@ -49,9 +46,19 @@ FEATURES = [
     "is_home",
 ]
 
-# lgbm-v2: the same + who's out on the player's team (ml.compare scores it against v1 before it goes live)
-FEATURES_V2 = [*FEATURES, *ABSENCE_FEATURES]
-V2_DIR = MODEL_DIR / "v2"
+# lgbm-v2: the same + who's out on the player's team. Beat v1 on 2025-26 (Brier 0.2071 -> 0.2055, ml.compare)
+FEATURES_V2 = [*FEATURES_V1, *ABSENCE_FEATURES]
+
+# every version's features and folder (each folder has its models and alphas.json)
+VERSIONS = {
+    "lgbm-v1": (FEATURES_V1, MODELS_ROOT),
+    "lgbm-v2": (FEATURES_V2, MODELS_ROOT / "v2"),
+}
+
+# the live model: the API, the prediction log, the evaluation report and training without --version use it
+# saved with every answer and report, like blend-v1 for the old estimator, so they can be told apart
+MODEL_NAME = "lgbm-v2"
+FEATURES, MODEL_DIR = VERSIONS[MODEL_NAME]
 
 # LightGBM settings, sensible defaults for ~100k rows
 PARAMS = {
@@ -82,10 +89,17 @@ def train_one(train: pd.DataFrame, valid: pd.DataFrame, target: str, features: l
 
 
 if __name__ == "__main__":
-    # --v2 = the version with teammate absences, into its own folder; stats named on the command line, or all
-    v2 = "--v2" in sys.argv
-    features, out_dir = (FEATURES_V2, V2_DIR) if v2 else (FEATURES, MODEL_DIR)
-    targets = [a for a in sys.argv[1:] if a != "--v2"] or TARGETS
+    # --version <name> = another version than the live one; stats named on the command line, or all
+    args = sys.argv[1:]
+    version = MODEL_NAME
+    if "--version" in args:
+        i = args.index("--version")
+        version = args[i + 1]
+        args = args[:i] + args[i + 2:]
+    if version not in VERSIONS:
+        sys.exit(f"no such version: {version}, expected one of {', '.join(VERSIONS)}")
+    features, out_dir = VERSIONS[version]
+    targets = args or TARGETS
     unknown = set(targets) - set(TARGETS)
     if unknown:
         sys.exit(f"no such target: {', '.join(sorted(unknown))}, expected some of {', '.join(TARGETS)}")

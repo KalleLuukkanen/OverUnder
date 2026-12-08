@@ -124,55 +124,82 @@ ABSENCE_STATS = ["pts", "fga", "ast", "reb"]
 ABSENCE_FEATURES = ["missing_count", "missing_min", *[f"missing_{s}" for s in ABSENCE_STATS]]
 
 
-# per player game: how many rotation teammates are out, and the minutes / points / shots / assists / rebounds
-# they usually take (0 when nobody is out). Uses only games before the row, like every feature.
-# A game not played yet (the live API's next game): a teammate who already missed the team's latest game is
-# assumed still out (carry-over), everyone else is expected to play
-def add_absence_features(df: pd.DataFrame) -> pd.DataFrame:
+# every team game in date order, numbered per team (n); unplayed = no box score rows yet (the live API's next game)
+def team_games(df: pd.DataFrame) -> pd.DataFrame:
     played = df["minutes"].notna()
-
-    # every team game in date order, numbered per team; unplayed = no box score rows yet (the next game)
     games = df[["team_id", "game_date", "season"]].drop_duplicates(["team_id", "game_date"])
     played_keys = df.loc[played, ["team_id", "game_date"]].drop_duplicates().assign(has_rows=True)
     games = games.merge(played_keys, on=["team_id", "game_date"], how="left")
     games["unplayed"] = games["has_rows"].isna()
     games = games.drop(columns="has_rows").sort_values(["team_id", "game_date"]).reset_index(drop=True)
     games["n"] = games.groupby("team_id").cumcount()
+    return games
 
-    # each played game with the player's per-game averages over his last 10 games, that game included
-    # (what a teammate would miss if he's out next) and the date he played again (any team, NaT = not yet)
+
+# what an absent teammate leaves behind: his per-game averages (minutes and ABSENCE_STATS) over his last 10 games
+AVG_COLS = ["avg_minutes", *[f"avg_{s}" for s in ABSENCE_STATS]]
+
+
+# every played game of a rotation player (20+ min a game over his last 10, that game included) with those averages,
+# the date he played again (any team, NaT = not yet), and the team game's season and number
+def rotation_games(df: pd.DataFrame, games: pd.DataFrame) -> pd.DataFrame:
     cols = ["minutes", *ABSENCE_STATS]
-    p = df.loc[played, ["player_id", "team_id", "game_date", *cols]]
+    p = df.loc[df["minutes"].notna(), ["player_id", "team_id", "game_date", *cols]]
     by_player = p.groupby("player_id")
     avg = by_player[cols].rolling(10, min_periods=3).mean().reset_index(level=0, drop=True)
     p = p.assign(**{f"avg_{c}": avg[c] for c in cols}, next_date=by_player["game_date"].shift(-1))
     p = p[p["avg_minutes"] >= ROTATION_MINUTES]
-    p = p.merge(games[["team_id", "game_date", "season", "n"]], on=["team_id", "game_date"])
-    avg_cols = [f"avg_{c}" for c in cols]
+    return p.merge(games[["team_id", "game_date", "season", "n"]], on=["team_id", "game_date"])
+
+
+# the absence features from the absent players' averages: count and sums, 0 when nobody is out
+def absence_sums(out: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
+    return out.groupby(keys).agg(
+        missing_count=("avg_minutes", "size"),
+        missing_min=("avg_minutes", "sum"),
+        **{f"missing_{s}": (f"avg_{s}", "sum") for s in ABSENCE_STATS},
+    ).reset_index()
+
+
+# per player game: how many rotation teammates are out, and the minutes / points / shots / assists / rebounds
+# they usually take (0 when nobody is out). Uses only games before the row, like every feature.
+# A game not played yet (the live API's next game): a teammate who already missed the team's latest game is
+# assumed still out (carry-over), everyone else is expected to play
+def add_absence_features(df: pd.DataFrame) -> pd.DataFrame:
+    games = team_games(df)
+    p = rotation_games(df, games)
 
     # the team's next 1-10 games after each rotation game: the player is out in the ones before he plays again
     events = []
     for k in range(1, ABSENCE_GAMES + 1):
-        later = p[["team_id", "season", "n", "next_date", *avg_cols]].assign(n=p["n"] + k)
+        later = p[["team_id", "season", "n", "next_date", *AVG_COLS]].assign(n=p["n"] + k)
         later = later.merge(games, on=["team_id", "n"], suffixes=("_last", ""))
         out = later["season"] == later["season_last"]
         out &= later["next_date"].isna() | (later["game_date"] < later["next_date"])
         # an unplayed game: only someone who already missed the latest game (k >= 2) is assumed still out
         out &= ~later["unplayed"] | (k >= 2)
-        events.append(later.loc[out, ["team_id", "game_date", *avg_cols]])
-    events = pd.concat(events, ignore_index=True)
-
-    missing = events.groupby(["team_id", "game_date"]).agg(
-        missing_count=("avg_minutes", "size"),
-        missing_min=("avg_minutes", "sum"),
-        **{f"missing_{s}": (f"avg_{s}", "sum") for s in ABSENCE_STATS},
-    ).reset_index()
+        events.append(later.loc[out, ["team_id", "game_date", *AVG_COLS]])
+    missing = absence_sums(pd.concat(events, ignore_index=True), ["team_id", "game_date"])
 
     n = len(df)
     df = df.merge(missing, on=["team_id", "game_date"], how="left")
     assert len(df) == n, "absence merge duplicated rows"
     df[ABSENCE_FEATURES] = df[ABSENCE_FEATURES].fillna(0).astype("float32")  # nobody out = 0
     return df
+
+
+# each team's rotation for its next (unplayed) game, by the same rules as add_absence_features:
+# rotation players whose latest game was for the team, within its last 10 games and this season.
+# out = the carry-over default (he missed the team's latest game); the API lets the user change who's out
+def next_game_rotation(df: pd.DataFrame) -> pd.DataFrame:
+    games = team_games(df)
+    p = rotation_games(df, games)
+    latest = p[p["next_date"].isna()]  # each player's latest game, if he was in the rotation then
+    nxt = games.loc[games["unplayed"], ["team_id", "season", "n"]]
+    rot = latest.merge(nxt, on="team_id", suffixes=("", "_next"))
+    k = rot["n_next"] - rot["n"]  # how many team games ago his latest one was (1 = the team's latest game)
+    rot = rot[(k >= 1) & (k <= ABSENCE_GAMES) & (rot["season"] == rot["season_next"])]
+    return rot.assign(out=(k >= 2)[rot.index])[["team_id", "player_id", "out", *AVG_COLS]].reset_index(drop=True)
 
 
 # adds every feature to player games sorted by player and date

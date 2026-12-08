@@ -50,7 +50,7 @@ function ModelChance({ state, stat, line, side, opponent, onlyGame }: {
             <p className="text-xs text-zinc-500">
                 ML model, next game{sameGame && opponent ? ` ${opponent.home ? "vs" : "@"} ${opponent.abbreviation}` : ""} on {date}.
                 {data.push > 0 && ` Push (exactly ${line}): ${percent(data.push)}.`}
-                {" "}From recent form, minutes, rest and the opponent's defense.{" "}
+                {" "}From recent form, minutes, rest, the opponent's defense and which teammates are out.{" "}
                 <Link className="text-sky-400 hover:underline" to="/accuracy">How accurate?</Link>
             </p>
         </div>
