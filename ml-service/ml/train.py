@@ -21,6 +21,9 @@ TRAIN_FROM = "2018-19"
 
 MODEL_DIR = Path(__file__).resolve().parent.parent / "models"
 
+# saved with every answer and report, like blend-v1 for the old estimator, so they can be told apart when it changes
+MODEL_NAME = "lgbm-v1"
+
 # every model gets every feature: a tree picks what helps by itself,
 # e.g. fga_last10 can help pts and opp_reb_allowed can help pra
 FEATURES = [

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { getCalibration } from "../api/calibrationApi";
-import type { BacktestGroup, BacktestReport, Calibration, LegsCalibration } from "../types/nba";
+import type { BacktestGroup, BacktestReport, Calibration, LegsCalibration, ModelGroup, ModelReport } from "../types/nba";
 import Loading from "../components/Loading";
 import { authClient } from "../utils/auth";
 import CalibrationChart from "../features/accuracy/CalibrationChart";
@@ -216,6 +216,136 @@ function BacktestSection({ report }: { report: BacktestReport }) {
     )
 }
 
+// a stat's name in the model report, 'player' = every stat together
+const modelGroupLabel = (key: string) =>
+    key === "player" ? "All player props" : STATS.find((s) => s.value === key)?.label ?? key.toUpperCase();
+
+// every stat side by side: the model's and blend-v1's Brier and picks hit on the same bets
+function ModelGroupTable({ groups, selected, onSelect }: { groups: ModelGroup[], selected: string, onSelect: (key: string) => void }) {
+    return (
+        <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+                <thead>
+                    <tr className="text-xs text-zinc-500">
+                        <th className="py-1 text-left font-normal">Bet</th>
+                        <th className="py-1 text-right font-normal">Bets</th>
+                        <th className="py-1 text-right font-normal">Model Brier</th>
+                        <th className="py-1 text-right font-normal">blend-v1 Brier</th>
+                        <th className="py-1 text-right font-normal" title="blend-v1's Brier minus the model's, positive = the model is better">Model better by</th>
+                        <th className="py-1 text-right font-normal">Model picks hit</th>
+                        <th className="py-1 pr-1 text-right font-normal">blend-v1 picks hit</th>
+                    </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-800 tabular-nums">
+                    {groups.map((g) => {
+                        const diff = g.model.brier !== null && g.blend.brier !== null ? g.blend.brier - g.model.brier : null;
+                        return (
+                            <tr
+                                key={g.key}
+                                className={`cursor-pointer hover:bg-zinc-800/50 ${g.key === selected ? "bg-zinc-800/70" : ""}`}
+                                onClick={() => onSelect(g.key)}
+                            >
+                                <td className="py-1.5 pl-1">
+                                    <button className="text-left text-zinc-200 hover:text-sky-400 cursor-pointer" type="button" aria-pressed={g.key === selected}>
+                                        {modelGroupLabel(g.key)}
+                                    </button>
+                                </td>
+                                <td className="py-1.5 text-right text-zinc-400">{g.model.samples.toLocaleString()}</td>
+                                <td className="py-1.5 text-right text-zinc-100">{brier(g.model.brier)}</td>
+                                <td className="py-1.5 text-right text-zinc-300">{brier(g.blend.brier)}</td>
+                                <td className={`py-1.5 text-right ${diff !== null && diff > 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                                    {diff === null ? "–" : `${diff > 0 ? "+" : ""}${diff.toFixed(4)}`}
+                                </td>
+                                <td className="py-1.5 text-right text-zinc-300">{pct(g.model.picks_hit)}</td>
+                                <td className="py-1.5 pr-1 text-right text-zinc-400">{pct(g.blend.picks_hit)}</td>
+                            </tr>
+                        );
+                    })}
+                </tbody>
+            </table>
+        </div>
+    )
+}
+
+// the ML model against blend-v1 on the newest finished season: both scored on exactly the same bets
+function ModelSection({ report }: { report: ModelReport }) {
+
+    const [selected, setSelected] = useState("player");
+    const [shown, setShown] = useState<"model" | "blend">("model");   // whose calibration the chart shows
+
+    // only stats the prop checker offers
+    const groups = [report.total, ...report.groups.filter((g) => STATS.some((s) => s.value === g.key))];
+    const group = groups.find((g) => g.key === selected) ?? groups[0];
+    const season = report.seasons.join(", ");
+
+    return (
+        <section className="flex flex-col gap-5 bg-zinc-900 border border-zinc-800 rounded-xl p-4">
+            <div className="flex flex-col">
+                <h2 className="text-lg font-semibold">ML model vs {report.compare_to}</h2>
+                <p className="text-sm text-zinc-500">
+                    {season} · run {new Date(report.created_at).toLocaleDateString()} · model {report.model.name}
+                </p>
+            </div>
+            <p className="max-w-3xl text-sm text-zinc-400">
+                The model (LightGBM, one per stat) predicts the number from recent form, minutes, rest and the opponent's defense,
+                and turns it into a chance for the line. It's trained on seasons from {report.model.train_from} that come before {season},
+                so it never saw these games. Both ways are scored on the very same bets.
+            </p>
+
+            <label className="flex flex-col gap-1 w-full sm:w-72">
+                <span className="text-xs font-medium uppercase tracking-wide text-zinc-400">Bet type</span>
+                <select
+                    className="px-3 py-2 rounded-md bg-zinc-800 border border-zinc-700 text-zinc-100 [color-scheme:dark] [&>option]:bg-zinc-800"
+                    value={group.key}
+                    onChange={(e) => setSelected(e.target.value)}
+                >
+                    {groups.map((g) => <option key={g.key} value={g.key}>{modelGroupLabel(g.key)}</option>)}
+                </select>
+            </label>
+
+            <div className="flex flex-wrap gap-x-8 gap-y-3">
+                <Figure label="Bets tested" value={group.model.samples.toLocaleString()} />
+                <Figure label="Model Brier" value={brier(group.model.brier)} note={`${signedPct(skill(group.model.brier))} vs coin flip`} />
+                <Figure label={`${report.compare_to} Brier`} value={brier(group.blend.brier)} note={`${signedPct(skill(group.blend.brier))} vs coin flip`} />
+                <Figure label="Model picks hit" value={pct(group.model.picks_hit)} note={`${report.compare_to} ${pct(group.blend.picks_hit)}`} />
+            </div>
+
+            <div className="grid gap-6 lg:grid-cols-2">
+                <div className="flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-xs font-medium uppercase tracking-wide text-zinc-400">Said vs hit</h3>
+                        <Segmented
+                            label="Whose chances"
+                            value={shown}
+                            options={[{ value: "model", label: "Model" }, { value: "blend", label: report.compare_to }]}
+                            onChange={setShown}
+                        />
+                    </div>
+                    <CalibrationChart buckets={group[shown].buckets} />
+                    <p className="text-xs text-zinc-500">
+                        Dots below the dashed line: the chances were too optimistic. Faint dots have under 30 bets.
+                    </p>
+                </div>
+                <div className="flex flex-col gap-1">
+                    <h3 className="text-xs font-medium uppercase tracking-wide text-zinc-400">
+                        By chance · {shown === "model" ? "model" : report.compare_to}
+                    </h3>
+                    <BucketTable buckets={group[shown].buckets} />
+                </div>
+            </div>
+
+            <div className="flex flex-col gap-1">
+                <h3 className="text-xs font-medium uppercase tracking-wide text-zinc-400">Every bet type</h3>
+                <ModelGroupTable groups={groups} selected={group.key} onSelect={setSelected} />
+            </div>
+
+            <p className="text-xs text-zinc-500">
+                Lower Brier is better, always saying 50% gives 0.25. The lines are made from what was known before each game: {report.line_rule}
+            </p>
+        </section>
+    )
+}
+
 // real settled parlay legs: how the estimates did and, for legs with odds, against the bookmaker
 function LegsSection({ legs, signedIn }: { legs: Calibration["legs"], signedIn: boolean }) {
 
@@ -316,6 +446,7 @@ function AccuracyPage() {
                         <BacktestSection report={calibration.backtest} /> :
                         <p className="text-zinc-500">The backtest hasn't been run yet.</p>
                     }
+                    {calibration.model && <ModelSection report={calibration.model} />}
                     <LegsSection legs={calibration.legs} signedIn={signedIn} />
                 </>
             }

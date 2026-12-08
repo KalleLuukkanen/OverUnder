@@ -11,11 +11,13 @@ import json
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
+import psycopg
+from psycopg.types.json import Jsonb
 from scipy.stats import nbinom
 
 from ml.baseline import split
 from ml.features import build_features
-from ml.train import FEATURES, MODEL_DIR, TARGETS
+from ml.train import FEATURES, MODEL_DIR, MODEL_NAME, TARGETS, TRAIN_FROM
 
 # same rules as the blend-v1 backtest: rotation players (20+ min a game in the last 10)
 # with 10+ games before the game this season and last
@@ -24,6 +26,10 @@ MIN_GAMES = 10
 
 # the season the two are compared on: the newest finished one, the first test season
 COMPARE_SEASON = "2025-26"
+
+# the oldest season loaded: the bets start in 2023-24, and the furthest any of them looks back is
+# blend-v1's last 10 games vs the opponent (~4-5 seasons); all 30 seasons don't fit in WSL's memory
+LOAD_FROM = "2016-17"
 
 # overdispersion values tried per stat (0 would be a Poisson distribution, bigger = wider spread)
 ALPHAS = [0.001, 0.005, 0.01, 0.02, 0.03, 0.05, 0.075, 0.1, 0.15, 0.2, 0.3, 0.5]
@@ -138,6 +144,41 @@ def calibration(chance: np.ndarray, hit: np.ndarray) -> pd.DataFrame:
     return table.agg(bets=("hit", "size"), said=("said", "mean"), hit=("hit", "mean")).round(3)
 
 
+# Brier, picks hit and 5% buckets, the same numbers and shape as Scorer.score() in server/calibration.ts
+# so the accuracy page shows the model's report with the components it already has
+def score(chance: np.ndarray, hit: np.ndarray) -> dict:
+    pick = np.where(chance >= 0.5, chance, 1 - chance)      # chance of the side we'd bet
+    pick_hit = np.where(chance >= 0.5, hit, ~hit)
+    bucket = np.minimum(np.floor((pick - 0.5) / 0.05), 9).astype(int)  # 0 = 50-55%, ... 9 = 95-100%
+    buckets = []
+    for i in range(10):
+        inside = bucket == i
+        if inside.any():
+            buckets.append({
+                "from": round(0.5 + i * 0.05, 4),
+                "to": round(0.55 + i * 0.05, 4),
+                "count": int(inside.sum()),
+                "predicted": round(float(pick[inside].mean()), 4),
+                "actual": round(float(pick_hit[inside].mean()), 4),
+            })
+    return {
+        "samples": int(len(chance)),
+        "brier": round(brier(chance, hit), 4),
+        "picks_hit": round(picks_hit(chance, hit), 4),
+        "buckets": buckets,
+    }
+
+
+# saves the comparison to estimate_backtest like the blend-v1 backtest, under the model's name
+# the accuracy page shows the newest one (connection details from the PG* env vars, like data.py)
+def save_report(report: dict) -> None:
+    with psycopg.connect() as conn:
+        conn.execute(
+            "INSERT INTO estimate_backtest (model, report) VALUES (%s, %s)",
+            (MODEL_NAME, Jsonb(report)),
+        )
+
+
 # the rows that get bets: rotation players with enough games before, in the given seasons
 def eligible_rows(df: pd.DataFrame, seasons: pd.Series, window_games: np.ndarray) -> np.ndarray:
     ok = seasons & (window_games >= MIN_GAMES) & (df["min_last10"] >= MIN_MINUTES)
@@ -146,7 +187,7 @@ def eligible_rows(df: pd.DataFrame, seasons: pd.Series, window_games: np.ndarray
 
 if __name__ == "__main__":
     # positional index 0..n-1, so rows can be used as array positions everywhere
-    df = build_features().reset_index(drop=True)
+    df = build_features(LOAD_FROM).reset_index(drop=True)
     start_year = df["season"].astype(str).str[:4].astype(int)
     window_games = games_in_window(df, start_year)
     start_year = start_year.to_numpy()
@@ -158,6 +199,7 @@ if __name__ == "__main__":
     print(f"bet rows: valid {len(valid_rows)}  {COMPARE_SEASON} {len(test_rows)}")
 
     results = []
+    groups = []  # per stat for the report: both scored on the same bets
     all_model, all_blend, all_hit = [], [], []
     for t in TARGETS:
         model = lgb.Booster(model_file=str(MODEL_DIR / f"{t}.txt"))
@@ -183,6 +225,7 @@ if __name__ == "__main__":
             "model_picks": picks_hit(ours, hit),
             "blend_picks": picks_hit(blend, hit),
         })
+        groups.append({"key": t, "alpha": alpha, "model": score(ours, hit), "blend": score(blend, hit)})
         all_model.append(ours)
         all_blend.append(blend)
         all_hit.append(hit)
@@ -203,3 +246,15 @@ if __name__ == "__main__":
     print(calibration(ours, hit))
     print("\nblend-v1 calibration:")
     print(calibration(blend, hit))
+
+    save_report({
+        "model": {"name": MODEL_NAME, "train_from": TRAIN_FROM, "alphas": {g["key"]: g["alpha"] for g in groups}},
+        "compare_to": "blend-v1",
+        "seasons": [COMPARE_SEASON],
+        "line_rule": "Average of the last 20 games rounded to x.5, and one step below and above it. "
+                     f"Rotation players ({MIN_MINUTES}+ min a game in the last 10) with {MIN_GAMES}+ games before. "
+                     "Over side, under is the same bet turned around.",
+        "total": {"key": "player", "model": score(ours, hit), "blend": score(blend, hit)},
+        "groups": groups,
+    })
+    print(f"report saved to estimate_backtest as {MODEL_NAME}")

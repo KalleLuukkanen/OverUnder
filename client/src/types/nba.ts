@@ -543,7 +543,27 @@ export type LegsCalibration = CalibrationScore & {
     } | null;
 };
 
+// one bet type in the model's report: the ML model and blend-v1 scored on the very same bets
+export type ModelGroup = {
+    key: string;                   // a stat, or 'player' for all of them
+    alpha?: number;                // the spread of the model's distribution for the stat
+    model: CalibrationScore;
+    blend: CalibrationScore;
+};
+
+// the ML model against blend-v1 (ml-service/ml/evaluate.py)
+export type ModelReport = {
+    model: { name: string, train_from: string, alphas: Record<string, number> };
+    compare_to: string;            // 'blend-v1'
+    seasons: string[];
+    line_rule: string;
+    total: ModelGroup;
+    groups: ModelGroup[];
+    created_at: string;
+};
+
 export type Calibration = {
     backtest: BacktestReport | null;
+    model: ModelReport | null;
     legs: { all: LegsCalibration, mine: LegsCalibration | null };
 };

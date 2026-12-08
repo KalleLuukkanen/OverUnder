@@ -18,10 +18,7 @@ from scipy.stats import nbinom
 
 from ml.evaluate import ALPHAS_FILE, nbinom_params
 from ml.predict import next_game_features
-from ml.train import FEATURES, MODEL_DIR, TARGETS
-
-# saved with each answer, like blend-v1 for the old estimator, so they can be told apart when it changes
-MODEL_NAME = "lgbm-v1"
+from ml.train import FEATURES, MODEL_DIR, MODEL_NAME, TARGETS
 
 # the next-game features are rebuilt once an hour, the daily sync's new games get in within an hour
 REFRESH_SECONDS = 60 * 60

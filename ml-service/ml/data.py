@@ -5,6 +5,7 @@ Loads the training data from Postgres into pandas.
 """
 
 import io
+import re
 
 import pandas as pd
 import psycopg
@@ -54,10 +55,18 @@ def read_sql(sql: str, dtype: dict | None = None, parse_dates: list[str] | None 
     return pd.read_csv(buffer, dtype=dtype, parse_dates=parse_dates, true_values=["t"], false_values=["f"])
 
 
-# games played, oldest first for each player
-# since_days = only the latest days' games (the live API needs just the recent history), None = all games
-def load_player_games(since_days: int | None = None) -> pd.DataFrame:
-    since = f"AND g.game_date >= current_date - {int(since_days)}" if since_days else ""
+# games played, oldest first for each player, None = all games
+# since_days = only the latest days' games (the live API needs just the recent history)
+# from_season = only that season and later, e.g. '2016-17' (the evaluation, to fit in memory)
+def load_player_games(since_days: int | None = None, from_season: str | None = None) -> pd.DataFrame:
+    since = ""
+    if since_days:
+        since = f"AND g.game_date >= current_date - {int(since_days)}"
+    if from_season:
+        # checked before it goes into the SQL text: only the '2016-17' format gets through
+        if not re.fullmatch(r"\d{4}-\d{2}", from_season):
+            raise ValueError(f"invalid season {from_season!r}")
+        since += f" AND g.season >= '{from_season}'"
     return read_sql(PLAYER_GAMES_SQL.format(since=since), dtype=DTYPES, parse_dates=["game_date"])
 
 

@@ -124,9 +124,10 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-# loads every game played and adds the features (training and evaluation)
-def build_features() -> pd.DataFrame:
-    return add_features(load_player_games())
+# loads the games played and adds the features (training and evaluation)
+# from_season = leave out older seasons, None = every season
+def build_features(from_season: str | None = None) -> pd.DataFrame:
+    return add_features(load_player_games(from_season=from_season))
 
 
 if __name__ == "__main__":
