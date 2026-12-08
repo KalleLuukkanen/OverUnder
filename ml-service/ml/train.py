@@ -2,9 +2,11 @@
 Step 4: one LightGBM model per stat (combos included), scored against the season average.
 Saves the models to ml-service/models/{stat}.txt for the API later.
 
-    python -m ml.train
+    python -m ml.train            # every stat
+    python -m ml.train fgm ftm    # only these, the other models stay as they are
 """
 
+import sys
 from pathlib import Path
 
 import lightgbm as lgb
@@ -13,11 +15,16 @@ import pandas as pd
 from ml.baseline import mae, split
 from ml.features import COMBOS, FEATURE_STATS, WINDOWS, build_features
 
-# the stats a model is trained for: the usual prop markets + every combo
-TARGETS = ["pts", "reb", "ast", "fg3m", "stl", "blk", "tov", *COMBOS]
+# the stats a model is trained for: every stat the prop checker offers, combos included
+TARGETS = ["pts", "reb", "ast", "fg3m", "fgm", "ftm", "stl", "blk", "tov", *COMBOS]
 
 # step 3 showed recent seasons train better than all of them (the game has changed too much)
 TRAIN_FROM = "2018-19"
+
+# loaded from one season before TRAIN_FROM: the first 2018-19 games' last 20 / rest days need it,
+# and all 30 seasons don't fit in WSL's memory. Nearly the same features: only a player with under 20 games
+# in 2017-18 loses a few older games from his first 2018-19 averages
+LOAD_FROM = "2017-18"
 
 MODEL_DIR = Path(__file__).resolve().parent.parent / "models"
 
@@ -64,7 +71,13 @@ def train_one(train: pd.DataFrame, valid: pd.DataFrame, target: str) -> lgb.Boos
 
 
 if __name__ == "__main__":
-    df = build_features()
+    # stats named on the command line, or all of them
+    targets = sys.argv[1:] or TARGETS
+    unknown = set(targets) - set(TARGETS)
+    if unknown:
+        sys.exit(f"no such target: {', '.join(sorted(unknown))}, expected some of {', '.join(TARGETS)}")
+
+    df = build_features(LOAD_FROM)
     train, valid, _ = split(df)  # test stays untouched
     train = train[train["season"].astype(str) >= TRAIN_FROM]
     del df  # the full frame isn't needed anymore, frees memory for training
@@ -72,7 +85,7 @@ if __name__ == "__main__":
 
     MODEL_DIR.mkdir(exist_ok=True)
     rows = []
-    for t in TARGETS:
+    for t in targets:
         model = train_one(train, valid, t)
         model.save_model(MODEL_DIR / f"{t}.txt", num_iteration=model.best_iteration)
 

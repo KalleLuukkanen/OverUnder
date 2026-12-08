@@ -32,7 +32,8 @@ COMPARE_SEASON = "2025-26"
 LOAD_FROM = "2016-17"
 
 # overdispersion values tried per stat (0 would be a Poisson distribution, bigger = wider spread)
-ALPHAS = [0.001, 0.005, 0.01, 0.02, 0.03, 0.05, 0.075, 0.1, 0.15, 0.2, 0.3, 0.5]
+# up to 1.5 so a lumpy stat's best spread isn't cut off by the grid (ftm, which comes in bunches, settles at 0.5)
+ALPHAS = [0.001, 0.005, 0.01, 0.02, 0.03, 0.05, 0.075, 0.1, 0.15, 0.2, 0.3, 0.5, 0.75, 1.0, 1.5]
 
 
 # how many games the player has before each row in this season and last (the backtest's window)

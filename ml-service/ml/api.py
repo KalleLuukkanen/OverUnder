@@ -26,7 +26,12 @@ REFRESH_SECONDS = 60 * 60
 app = FastAPI(title="OverUnder ML")
 
 # the trained models and their spreads, loaded once when the service starts
-MODELS = {t: lgb.Booster(model_file=str(MODEL_DIR / f"{t}.txt")) for t in TARGETS}
+# trained and in the accuracy report, but not answered live: ftm tied with the hit rates on 2025-26
+# (Brier 0.2222 vs 0.2230) and was 2-3.5 points too confident in every bucket, which would show
+# value in the odds that isn't there. Hit rates answer for these until a calibration step fixes them
+NOT_LIVE = {"ftm"}
+
+MODELS = {t: lgb.Booster(model_file=str(MODEL_DIR / f"{t}.txt")) for t in TARGETS if t not in NOT_LIVE}
 ALPHAS = json.loads(ALPHAS_FILE.read_text())
 
 # the latest next-game features, None until the first build is done
