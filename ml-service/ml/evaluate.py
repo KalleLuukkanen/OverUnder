@@ -6,6 +6,8 @@ on the exact same bets, so both are graded on identical games and lines.
     python -m ml.evaluate   # needs the models from python -m ml.train
 """
 
+import json
+
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
@@ -98,12 +100,21 @@ def blend_v1(df: pd.DataFrame, bets: pd.DataFrame, t: str, start_year: np.ndarra
     return chance
 
 
-# the model's chance of going over: the predicted average (mu) as the middle of a negative binomial distribution
-# a Poisson-like count distribution with an extra spread (alpha) fitted per stat, works for skewed stats with many zeros
-def model_chance(mu: np.ndarray, lines: np.ndarray, alpha: float) -> np.ndarray:
+# the fitted alphas are saved next to the models, the API reads them from here
+ALPHAS_FILE = MODEL_DIR / "alphas.json"
+
+
+# the predicted average (mu) and spread (alpha) as a negative binomial distribution's n and p
+# a Poisson-like count distribution with an extra spread fitted per stat, works for skewed stats with many zeros
+def nbinom_params(mu, alpha: float):
     mu = np.maximum(mu, 0.05)  # the distribution needs a positive average
     n = 1 / alpha
-    p = n / (n + mu)
+    return n, n / (n + mu)
+
+
+# the model's chance of going over: the predicted average as the middle of the distribution
+def model_chance(mu: np.ndarray, lines: np.ndarray, alpha: float) -> np.ndarray:
+    n, p = nbinom_params(mu, alpha)
     # sf(k) = P(X > k), and "over 21.5" means X > 21
     return nbinom.sf(np.floor(lines), n, p)
 
@@ -176,6 +187,9 @@ if __name__ == "__main__":
         all_blend.append(blend)
         all_hit.append(hit)
         print(f"  {t} done")
+
+    ALPHAS_FILE.write_text(json.dumps({r["stat"]: r["alpha"] for r in results}, indent=2))
+    print(f"alphas saved to {ALPHAS_FILE}")
 
     table = pd.DataFrame(results)
     table["better"] = table["blend_v1"] - table["model"]  # positive = the model's Brier is lower

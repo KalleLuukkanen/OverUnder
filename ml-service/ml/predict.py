@@ -1,0 +1,61 @@
+"""
+Step 6: the model's inputs for every player's next game, for the live API.
+The next game is added as one extra row after the player's played games, and the same add_features
+as in training fills it in. Every feature uses shift(1), so that row sees exactly the games before it.
+
+    python -m ml.predict   # prints a few players' next games and features to check by hand
+"""
+
+import pandas as pd
+
+from ml.data import read_sql, load_player_games
+from ml.features import add_features
+
+# how far back the played games are loaded: the last 20 games, this season's average and
+# the opponent's last 10 games all fit in it, also early in a new season (last season's end is in)
+HISTORY_DAYS = 400
+
+# each player's team's next game that hasn't been played (no score yet), same as the app's "next game"
+# DISTINCT ON keeps the first row per player in the ORDER BY order = the earliest game
+UPCOMING_SQL = """
+    SELECT DISTINCT ON (p.id)
+        p.id AS player_id, p.team_id, g.id AS game_id, g.game_date, g.season,
+        g.home_team_id = p.team_id AS is_home,
+        CASE WHEN g.home_team_id = p.team_id THEN g.away_team_id ELSE g.home_team_id END AS opponent_id
+    FROM nba_player p
+    JOIN nba_game g ON p.team_id IN (g.home_team_id, g.away_team_id)
+    WHERE g.game_date >= current_date AND g.home_score IS NULL
+    ORDER BY p.id, g.game_date, g.start_time
+"""
+
+
+# one row per player with an upcoming game: the game's info + every model input, player_id as the index
+def next_game_features() -> pd.DataFrame:
+    played = load_player_games(since_days=HISTORY_DAYS)
+    upcoming = read_sql(
+        UPCOMING_SQL,
+        dtype={"player_id": "int32", "team_id": "int32", "opponent_id": "int32", "game_id": str, "season": str},
+        parse_dates=["game_date"],
+    )
+    # players without recent games have nothing to predict from
+    upcoming = upcoming[upcoming["player_id"].isin(played["player_id"])]
+
+    # the next game as a row with unknown stats (NaN), marked so it can be picked out afterwards
+    next_rows = upcoming.drop(columns="game_id").assign(is_next=True)
+    df = pd.concat([played.assign(is_next=False), next_rows], ignore_index=True)
+    df["season"] = df["season"].astype(str)  # category + text would mix types
+
+    # the features need each player's games in date order, the next game last
+    # stable sort keeps the played games' order, and is_next sorts after a same-day played game
+    df = df.sort_values(["player_id", "game_date", "is_next"], kind="stable").reset_index(drop=True)
+    df = add_features(df)
+
+    rows = df[df["is_next"]].merge(upcoming[["player_id", "game_id"]], on="player_id")
+    return rows.set_index("player_id")
+
+
+if __name__ == "__main__":
+    table = next_game_features()
+    print(f"{len(table)} players with an upcoming game")
+    # LeBron and a few others: pts_last10 / pts_season should look like their real numbers
+    print(table[["game_id", "game_date", "opponent_id", "is_home", "pts_last10", "pts_season", "opp_pts_allowed", "rest_days"]].head(8))

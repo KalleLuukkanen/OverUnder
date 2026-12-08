@@ -171,6 +171,24 @@ export type NbaHitRate = {
     }[];
 };
 
+// the ML model's chance of a prop in the player's next game (ml-service, step 6)
+export type NbaModelChance = {
+    model: string;                 // 'lgbm-v1'
+    player_id: number;
+    stat: NbaStat;
+    line: number;
+    mean: number;                  // the number the model expects, e.g. 23.1 points
+    over: number;                  // 0-1
+    under: number;                 // 0-1
+    push: number;                  // 0-1, only a whole line can push
+    game: {
+        game_id: string;
+        game_date: string;
+        opponent_id: number;
+        is_home: boolean;
+    };
+};
+
 // one sample of a prop's hit rate splits, e.g. 'Last 5' or 'Home (2026-27)'
 export type NbaHitRateSplit = {
     key: string;

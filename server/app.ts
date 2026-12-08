@@ -10,6 +10,7 @@ import * as nbaPlayersController from "./controllers/nba/nbaPlayersController.js
 import * as nbaPlayerGamesController from "./controllers/nba/nbaPlayerGamesController.js";
 import * as nbaSeasonController from "./controllers/nba/nbaSeasonController.js";
 import * as nbaTeamPropsController from "./controllers/nba/nbaTeamPropsController.js";
+import * as nbaModelController from "./controllers/nba/nbaModelController.js";
 import * as parlayController from "./controllers/parlayController.js";
 import * as watchlistController from "./controllers/watchlistController.js";
 import * as calibrationController from "./controllers/calibrationController.js";
@@ -102,6 +103,8 @@ app.post("/api/nba/players/:playerId/hit-rate/splits", wrap(nbaPlayerGamesContro
 app.post("/api/nba/players/:playerId/hit-rate/teammates", wrap(nbaPlayerGamesController.getTeammateSplits));
 app.post("/api/nba/players/:playerId/vs/:opponentId/games", wrap(nbaPlayerGamesController.getPlayersLastGamesVsOpponent));
 app.post("/api/nba/players/:playerId/vs/:opponentId/hit-rate", wrap(nbaPlayerGamesController.getHitRate));
+// the ML model's chance of a prop in the player's next game (ml-api service)
+app.post("/api/nba/players/:playerId/model-chance", wrap(nbaModelController.getModelChance));
 
 // parlays: member feature, every route needs a session and only touches the user's own parlays
 app.use("/api/parlays", parlayController.requireUser);

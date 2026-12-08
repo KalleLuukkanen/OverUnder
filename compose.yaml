@@ -80,3 +80,20 @@ services:
       - database
     mem_limit: 1500m
     command: python -m ml.explore
+
+  # the models as a web API for the server (step 6), starts with `docker compose up`
+  # needs trained models: docker compose run --rm ml python -m ml.train, then ml.evaluate (alphas)
+  # not published to the host, only the server calls it at http://ml-api:8001
+  ml-api:
+    build: ml-service
+    restart: unless-stopped
+    env_file: project.env
+    environment:
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - ./ml-service:/app
+    depends_on:
+      database-migrations:
+        condition: service_completed_successfully
+    mem_limit: 700m
+    command: uvicorn ml.api:app --host 0.0.0.0 --port 8001

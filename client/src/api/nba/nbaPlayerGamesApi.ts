@@ -1,5 +1,5 @@
 import { get, post } from "../apiClient";
-import type { NbaBoxScore, NbaHitRate, NbaHitRateSplits, NbaTeammateSplits, NbaSeasonAverages, NbaSide, NbaStat } from "../../types/nba";
+import type { NbaBoxScore, NbaHitRate, NbaHitRateSplits, NbaModelChance, NbaTeammateSplits, NbaSeasonAverages, NbaSide, NbaStat } from "../../types/nba";
 
 // get player's all games from given season (defaults to current season), latest first
 const getPlayersGames = (playerId: number, season?: string) =>
@@ -47,7 +47,12 @@ const getHitRateSplits = (
 const getTeammateSplits = (playerId: number, bet: { stat: NbaStat; line: number; side: NbaSide }) =>
     post<NbaTeammateSplits>(`/api/nba/players/${playerId}/hit-rate/teammates`, bet);
 
+// the ML model's chance of the prop in the player's next game (404 = no model for the stat or no upcoming game)
+const getModelChance = (playerId: number, bet: { stat: NbaStat; line: number }) =>
+    post<NbaModelChance>(`/api/nba/players/${playerId}/model-chance`, bet);
+
 export {
+    getModelChance,
     getTeammateSplits,
     getHitRateSplits,
     getPlayersGames,

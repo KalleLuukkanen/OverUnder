@@ -15,6 +15,7 @@ import { gameDateTime } from "../../../utils/nbaGame";
 import { LIMITS, opponentIn, readLimit, readLine, readSide, withBet } from "../../../utils/betParams";
 import useWatchlist from "../../watchlist/useWatchlist";
 import BetValue from "../../props/BetValue";
+import ModelChance from "./ModelChance";
 import OddsField from "../../props/OddsField";
 import { parseOdds, readOdds } from "../../../utils/odds";
 import WatchPicks from "../../watchlist/WatchPicks";
@@ -267,6 +268,13 @@ function NBAPlayerPropChecker() {
                 }
                 {result && player ?
                     <HitRateResult result={result}>
+                        <ModelChance
+                            player_id={player.id}
+                            stat={result.stat}
+                            line={result.line}
+                            side={result.side}
+                            opponent={nextGame && nextOpponent ? { game_id: nextGame.id, abbreviation: nextOpponent.abbreviation, home: nextOpponent.home } : null}
+                        />
                         <BetValue hit_rate={result.hit_rate} games={result.games} odds={parseOdds(odds)} />
                         <HitRateSplits player_id={player.id} result={result} opponent_id={nextOpponent?.id} />
                         <TeammateSplits player_id={player.id} result={result} />

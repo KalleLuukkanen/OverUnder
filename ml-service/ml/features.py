@@ -84,37 +84,49 @@ OPP_WINDOW = 10
 # what tonight's opponent has allowed per game over its previous 10 games (opp_pts_allowed, ...)
 # NaN until the defending team has 3 earlier games
 def add_opponent_features(df: pd.DataFrame) -> pd.DataFrame:
-    # one row per defending team per game: the stats of every player who faced it, summed
-    # groupby sorts by team then date, so each team's games are in date order for the rolling below
-    allowed = df.groupby(["opponent_id", "game_date"])[FEATURE_STATS].sum().reset_index()
-
-    # same pattern as add_rolling_features: shift within the team, then group again before rolling
-    by_team = allowed.groupby("opponent_id")
-    prev = by_team[FEATURE_STATS].shift(1)
-    rolled = prev.groupby(allowed["opponent_id"]).rolling(OPP_WINDOW, min_periods=3).mean()
-    rolled = rolled.reset_index(level=0, drop=True)
-
+    keys = ["opponent_id", "game_date"]
     opp_cols = [f"opp_{s}_allowed" for s in FEATURE_STATS]
-    allowed[opp_cols] = rolled.astype("float32")
+
+    # one row per defending team per game: the stats of every player who faced it, summed
+    # only played games: the live API's next games (no minutes yet) have no stats, a 0 would drag the average down
+    # groupby sorts by team then date, so each team's games are in date order for the rolling below
+    allowed = df[df["minutes"].notna()].groupby(keys)[FEATURE_STATS].sum().reset_index()
+
+    # each team's average over its last 10 games, that game included = what the team's next game sees
+    # groupby().rolling() puts opponent_id in the index, reset_index drops it so rows line up with allowed
+    rolled = allowed.groupby("opponent_id")[FEATURE_STATS].rolling(OPP_WINDOW, min_periods=3).mean()
+    allowed[opp_cols] = rolled.reset_index(level=0, drop=True).astype("float32")
+
+    # every team + date some row faces, played or not, in date order per team (unplayed ones get NaN here)
+    games = df[keys].drop_duplicates().merge(allowed[[*keys, *opp_cols]], on=keys, how="left").sort_values(keys)
+    # a game sees the average after the team's previous game: shift(1) within the team
+    # ffill: if that previous game isn't played yet either, the one before it counts (two next games in a row)
+    games[opp_cols] = games.groupby("opponent_id")[opp_cols].shift(1)
+    games[opp_cols] = games.groupby("opponent_id")[opp_cols].ffill()
 
     # attach to every player who faced that team on that date
     # only the key + new columns, otherwise the summed pts etc. would clash with the player's own (pts_x / pts_y)
     # merge returns a new frame, how="left" keeps every player row in the same order
     n = len(df)
-    df = df.merge(allowed[["opponent_id", "game_date", *opp_cols]], on=["opponent_id", "game_date"], how="left")
+    df = df.merge(games, on=keys, how="left")
     assert len(df) == n, "opponent merge duplicated rows"
     return df
 
 
-# loads the games and adds every feature
-def build_features() -> pd.DataFrame:
-    df = load_player_games()
+# adds every feature to player games sorted by player and date
+# training and the live API both use this, so the model always gets its inputs built the same way
+def add_features(df: pd.DataFrame) -> pd.DataFrame:
     df = add_combos(df)
     df = add_rolling_features(df)
     df = add_season_features(df)
     df = add_rest_days(df)
     df = add_opponent_features(df)
     return df
+
+
+# loads every game played and adds the features (training and evaluation)
+def build_features() -> pd.DataFrame:
+    return add_features(load_player_games())
 
 
 if __name__ == "__main__":

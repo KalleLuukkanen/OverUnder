@@ -18,7 +18,7 @@ PLAYER_GAMES_SQL = """
         pg.fgm, pg.fga, pg.fg3m, pg.fg3a, pg.ftm, pg.fta
     FROM nba_player_game pg
     JOIN nba_game g ON g.id = pg.game_id
-    WHERE pg.minutes > 0
+    WHERE pg.minutes > 0 {since}
     ORDER BY pg.player_id, g.game_date
 """
 
@@ -54,9 +54,11 @@ def read_sql(sql: str, dtype: dict | None = None, parse_dates: list[str] | None 
     return pd.read_csv(buffer, dtype=dtype, parse_dates=parse_dates, true_values=["t"], false_values=["f"])
 
 
-# all games played, oldest first for each player
-def load_player_games() -> pd.DataFrame:
-    return read_sql(PLAYER_GAMES_SQL, dtype=DTYPES, parse_dates=["game_date"])
+# games played, oldest first for each player
+# since_days = only the latest days' games (the live API needs just the recent history), None = all games
+def load_player_games(since_days: int | None = None) -> pd.DataFrame:
+    since = f"AND g.game_date >= current_date - {int(since_days)}" if since_days else ""
+    return read_sql(PLAYER_GAMES_SQL.format(since=since), dtype=DTYPES, parse_dates=["game_date"])
 
 
 if __name__ == "__main__":
