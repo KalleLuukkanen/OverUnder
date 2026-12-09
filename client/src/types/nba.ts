@@ -377,6 +377,7 @@ export type ParlayLeg = ParlayPlayerLeg | ParlayTeamLeg;
 
 export type Parlay = {
     id: number;
+    kind: "parlay" | "single";     // single = exactly one leg, saved in one step
     name: string;
     odds: number | null;           // bookmaker's decimal odds, optional
     created_at: string;

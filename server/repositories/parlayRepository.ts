@@ -9,6 +9,9 @@ const sql = postgres();
 
 type Side = "over" | "under";
 
+// a saved bet: a parlay (legs added one by one) or a single (exactly one leg, saved in one step)
+type Kind = "parlay" | "single";
+
 // leg result: pending = game not played yet, no_game = player had no game scheduled when added,
 // void = game played but the player didn't play, push = exactly on the line
 type LegStatus = "pending" | "no_game" | "hit" | "miss" | "push" | "void";
@@ -178,7 +181,7 @@ const loadLegs = async (where: postgres.PendingQuery<postgres.Row[]>) => {
 // and the estimated chance before the game
 const getParlays = async (user_id: string) => {
     const parlays = await sql`
-        SELECT id, name, odds::float8 AS odds, created_at
+        SELECT id, kind, name, odds::float8 AS odds, created_at
         FROM parlay
         WHERE user_id = ${user_id}
         ORDER BY created_at DESC;
@@ -193,6 +196,7 @@ const getParlays = async (user_id: string) => {
         const parlayLegs = legs.filter((l) => l.parlay_id === p.id);
         return {
             id: p.id as number,
+            kind: p.kind as Kind,
             name: p.name as string,
             odds: p.odds as number | null,
             created_at: p.created_at as Date,
@@ -305,29 +309,38 @@ const countParlays = async (user_id: string) => {
     return result[0].count as number;
 };
 
-const createParlay = async (user_id: string, name: string, odds: number | null) => {
+const createParlay = async (user_id: string, name: string, odds: number | null, kind: Kind = "parlay") => {
     const result = await sql`
-        INSERT INTO parlay (user_id, name, odds)
-        VALUES (${user_id}, ${name}, ${odds})
+        INSERT INTO parlay (user_id, name, odds, kind)
+        VALUES (${user_id}, ${name}, ${odds}, ${kind})
         RETURNING id;
     `;
     return result[0].id as number;
 };
 
-// true if the parlay exists and belongs to the user (every change checks this first)
-const isOwner = async (parlay_id: number, user_id: string) => {
-    const result = await sql`SELECT 1 FROM parlay WHERE id = ${parlay_id} AND user_id = ${user_id};`;
-    return result.length > 0;
+// the parlay's kind if it exists and belongs to the user, null otherwise (every change checks this first)
+const ownedKind = async (parlay_id: number, user_id: string) => {
+    const result = await sql`SELECT kind FROM parlay WHERE id = ${parlay_id} AND user_id = ${user_id};`;
+    return (result[0]?.kind as Kind | undefined) ?? null;
 };
 
 // changes name and/or odds, undefined = keep, odds null = remove
+// a single's odds are its leg's odds too, so both change together (the accuracy report reads the leg's)
 const updateParlay = async (parlay_id: number, name: string | undefined, odds: number | null | undefined) => {
-    await sql`
-        UPDATE parlay SET
-            name = COALESCE(${name ?? null}, name),
-            odds = ${odds === undefined ? sql`odds` : odds}
-        WHERE id = ${parlay_id};
-    `;
+    await sql.begin(async (tx) => {
+        await tx`
+            UPDATE parlay SET
+                name = COALESCE(${name ?? null}, name),
+                odds = ${odds === undefined ? tx`odds` : odds}
+            WHERE id = ${parlay_id};
+        `;
+        if (odds !== undefined) {
+            await tx`
+                UPDATE parlay_leg SET odds = ${odds}
+                WHERE parlay_id = ${parlay_id} AND (SELECT kind FROM parlay WHERE id = ${parlay_id}) = 'single';
+            `;
+        }
+    });
 };
 
 const deleteParlay = async (parlay_id: number) => {
@@ -472,6 +485,24 @@ const addTeamLeg = async (parlay_id: number, team_id: number, market: Market, li
     return { id: result[0].id as number };
 };
 
+// a new single: the bet row and its one leg, odds = the leg's odds
+// the leg is added like a parlay's (next game, the model's chance); if it can't be (no upcoming game),
+// the empty single is removed again and the reason returned
+export type NewSingleLeg =
+    | { kind: "player", player_id: number, stat: string, line: number, side: Side, odds: number | null, lineup: Lineup }
+    | { kind: "team", team_id: number, market: Market, line: number, side: Side, odds: number | null };
+const createSingle = async (user_id: string, name: string, leg: NewSingleLeg) => {
+    const id = await createParlay(user_id, name, leg.odds, "single");
+    const result = leg.kind === "player" ?
+        await addLeg(id, leg.player_id, leg.stat, leg.line, leg.side, leg.odds, leg.lineup) :
+        await addTeamLeg(id, leg.team_id, leg.market, leg.line, leg.side, leg.odds);
+    if ("error" in result) {
+        await deleteParlay(id);
+        return result;
+    }
+    return { id };
+};
+
 // removes a leg, false if it isn't in that parlay
 const deleteLeg = async (parlay_id: number, leg_id: number) => {
     const result = await sql`DELETE FROM parlay_leg WHERE id = ${leg_id} AND parlay_id = ${parlay_id} RETURNING id;`;
@@ -483,7 +514,8 @@ export {
     getLegsCalibration,
     countParlays,
     createParlay,
-    isOwner,
+    createSingle,
+    ownedKind,
     updateParlay,
     deleteParlay,
     countLegs,

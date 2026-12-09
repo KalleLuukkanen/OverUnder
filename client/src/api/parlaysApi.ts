@@ -16,6 +16,11 @@ const getParlays = () =>
 const createParlay = (name: string, odds?: number | null) =>
     post<{ id: number }>("/api/parlays", { name, odds: odds ?? null });
 
+// a new single bet with its one leg, tied to the player's / team's next game, returns its id
+// 400 if there's no upcoming game
+const createSingle = (leg: NewLeg) =>
+    post<{ id: number }>("/api/parlays/singles", leg);
+
 // rename and/or change the odds (null removes the odds)
 const updateParlay = (parlayId: number, changes: { name?: string, odds?: number | null }) =>
     patch<null>(`/api/parlays/${parlayId}`, changes);
@@ -34,6 +39,7 @@ const deleteLeg = (parlayId: number, legId: number) =>
 export {
     getParlays,
     createParlay,
+    createSingle,
     updateParlay,
     deleteParlay,
     addLeg,

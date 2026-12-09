@@ -49,8 +49,8 @@ const checkerLink = (leg: ParlayLeg) => {
     return `/props?${withBet(new URLSearchParams(), bet)}`;
 };
 
-// one leg: result, player prop or team bet, game, hit rates; open legs can be removed
-function LegRow({ leg, onRemove }: { leg: ParlayLeg, onRemove: () => void }) {
+// one leg: result, player prop or team bet, game, hit rates; open legs can be removed (no onRemove = can't)
+function LegRow({ leg, onRemove }: { leg: ParlayLeg, onRemove?: () => void }) {
 
     const status = LEG_STATUS[leg.status];
     const outcome = legOutcome(leg);
@@ -103,7 +103,7 @@ function LegRow({ leg, onRemove }: { leg: ParlayLeg, onRemove: () => void }) {
                 <RateChip label="Season" split={leg.hit_rates.season} />
                 {leg.game && <RateChip label={`vs ${leg.game.opponent}`} split={leg.hit_rates.opponent} />}
             </div>
-            {open ?
+            {open && onRemove ?
                 <button
                     className="self-start sm:self-center p-1 rounded-md cursor-pointer text-zinc-500 hover:bg-zinc-800 hover:text-white"
                     type="button"
@@ -118,8 +118,15 @@ function LegRow({ leg, onRemove }: { leg: ParlayLeg, onRemove: () => void }) {
     )
 }
 
-// one parlay: name and status, legs, the estimated chance and the bookmaker's odds
+// one parlay or single: name and status, legs, the estimated chance and the bookmaker's odds
+// a single's title is its bet ('Victor Wembanyama Over 28.5 PTS'), it has no name to rename and its leg isn't removable
 function ParlayCard({ parlay, onChange }: { parlay: Parlay, onChange: () => void }) {
+
+    const single = parlay.kind === "single";
+    const singleLeg = single ? parlay.legs[0] : undefined;
+    const title = singleLeg ?
+        `${singleLeg.kind === "player" ? singleLeg.player_name : singleLeg.team_name} ${legBet(singleLeg)}` :
+        parlay.name;
 
     const [odds, setOdds] = useState(parlay.odds === null ? "" : String(parlay.odds));
     const [oddsError, setOddsError] = useState("");
@@ -131,7 +138,7 @@ function ParlayCard({ parlay, onChange }: { parlay: Parlay, onChange: () => void
     const implied = parlay.odds ? 1 / parlay.odds : null;
     const open = parlay.status === "pending" || parlay.status === "empty";
     // every leg has its own odds: their product is the parlay's odds (before any boost)
-    const legsOdds = parlay.legs.length > 0 && parlay.legs.every((l) => l.odds !== null)
+    const legsOdds = !single && parlay.legs.length > 0 && parlay.legs.every((l) => l.odds !== null)
         ? Math.round(parlay.legs.reduce((product, l) => product * (l.odds as number), 1) * 100) / 100
         : null;
 
@@ -164,12 +171,12 @@ function ParlayCard({ parlay, onChange }: { parlay: Parlay, onChange: () => void
     };
 
     const remove = async () => {
-        if (!confirm(`Delete "${parlay.name}"?`)) return;
+        if (!confirm(`Delete "${title}"?`)) return;
         try {
             await deleteParlay(parlay.id);
             onChange();
         } catch {
-            alert("Couldn't delete the parlay, please try again");
+            alert("Couldn't delete the bet, please try again");
         }
     };
 
@@ -185,15 +192,20 @@ function ParlayCard({ parlay, onChange }: { parlay: Parlay, onChange: () => void
     return (
         <section className="flex flex-col gap-3 bg-zinc-900 border border-zinc-800 rounded-xl p-4">
             <div className="flex items-center gap-3">
-                <button className="text-lg font-semibold text-left cursor-pointer hover:text-sky-400" type="button" title="Rename" onClick={rename}>
-                    {parlay.name}
-                </button>
+                {single ?
+                    <span className="text-lg font-semibold">{title}</span> :
+                    <button className="text-lg font-semibold text-left cursor-pointer hover:text-sky-400" type="button" title="Rename" onClick={rename}>
+                        {parlay.name}
+                    </button>
+                }
                 <span className={`px-2 py-0.5 rounded text-xs font-semibold ${status.className}`}>{status.label}</span>
-                <span className="text-sm text-zinc-500">{parlay.legs.length} {parlay.legs.length === 1 ? "leg" : "legs"}</span>
+                <span className="text-sm text-zinc-500">
+                    {single ? "Single" : `${parlay.legs.length} ${parlay.legs.length === 1 ? "leg" : "legs"}`}
+                </span>
                 <button
                     className="ml-auto p-1.5 rounded-md cursor-pointer text-zinc-500 hover:bg-rose-500/10 hover:text-rose-400"
                     type="button"
-                    aria-label={`Delete ${parlay.name}`}
+                    aria-label={`Delete ${title}`}
                     onClick={remove}
                 >
                     <Trash2 size={16} />
@@ -205,7 +217,7 @@ function ParlayCard({ parlay, onChange }: { parlay: Parlay, onChange: () => void
                     No legs yet. Check a prop in the <Link className="text-sky-400 hover:underline" to="/props">prop checker</Link> and add it here.
                 </p> :
                 <ul className="flex flex-col divide-y divide-zinc-800">
-                    {parlay.legs.map((leg) => <LegRow key={leg.id} leg={leg} onRemove={() => removeLeg(leg.id)} />)}
+                    {parlay.legs.map((leg) => <LegRow key={leg.id} leg={leg} onRemove={single ? undefined : () => removeLeg(leg.id)} />)}
                 </ul>
             }
 
@@ -264,7 +276,14 @@ function ParlayCard({ parlay, onChange }: { parlay: Parlay, onChange: () => void
     )
 }
 
-// member's parlays: create, follow and settle them automatically from the box scores
+type Show = "all" | Parlay["kind"];
+const SHOW: { value: Show, label: string }[] = [
+    { value: "all", label: "All" },
+    { value: "parlay", label: "Parlays" },
+    { value: "single", label: "Singles" },
+];
+
+// member's saved bets, parlays and singles: create, follow and settle them automatically from the box scores
 function ParlaysPage() {
 
     const { data: session, isPending } = authClient.useSession();
@@ -273,6 +292,7 @@ function ParlaysPage() {
     const [loading, setLoading] = useState(true);
     const [name, setName] = useState("");
     const [error, setError] = useState("");
+    const [show, setShow] = useState<Show>("all");
 
     const load = useCallback(async () => {
         try {
@@ -306,10 +326,10 @@ function ParlaysPage() {
     if (!session) {
         return (
             <div className="flex flex-col gap-4">
-                <h1 className="text-3xl font-bold">Parlays</h1>
+                <h1 className="text-3xl font-bold">My bets</h1>
                 <SignInPrompt
-                    title="Parlays are for members"
-                    text="Save props into parlays, see each leg's hit rates and a combined chance, and have them graded automatically after the games."
+                    title="Saved bets are for members"
+                    text="Save props as singles or into parlays, see each leg's hit rates and a combined chance, and have them graded automatically after the games."
                 />
             </div>
         );
@@ -317,11 +337,14 @@ function ParlaysPage() {
 
     if (loading) return <Loading />;
 
+    const shown = show === "all" ? parlays : parlays.filter((p) => p.kind === show);
+    const count = (value: Show) => value === "all" ? parlays.length : parlays.filter((p) => p.kind === value).length;
+
     return (
         <div className="flex flex-col gap-4">
             <div className="flex flex-col sm:flex-row sm:items-end gap-4 justify-between">
                 <div className="flex flex-col gap-1">
-                    <h1 className="flex items-center gap-2 text-3xl font-bold"><Layers size={26} className="text-sky-400" /> Parlays</h1>
+                    <h1 className="flex items-center gap-2 text-3xl font-bold"><Layers size={26} className="text-sky-400" /> My bets</h1>
                     <p className="text-sm text-zinc-500">Legs are graded automatically from the box score once their game is played.</p>
                     <p className="text-sm text-zinc-500">
                         Like at bookmakers, one game can't have two bets on the same outcome: one moneyline or spread,
@@ -332,6 +355,7 @@ function ParlaysPage() {
                     <input
                         className="w-full sm:w-56 bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-2 text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-sky-500"
                         placeholder="New parlay name"
+                        aria-label="New parlay name"
                         maxLength={60}
                         value={name}
                         onChange={(e) => setName(e.target.value)}
@@ -341,17 +365,35 @@ function ParlaysPage() {
                         type="submit"
                         disabled={!name.trim()}
                     >
-                        Create
+                        Create parlay
                     </button>
                 </form>
             </div>
             {error && <p className="text-rose-400">{error}</p>}
+            {parlays.length > 0 &&
+                <div className="inline-flex w-fit p-0.5 rounded-lg bg-zinc-800" role="group" aria-label="Show">
+                    {SHOW.map((o) => (
+                        <button
+                            key={o.value}
+                            className={`px-3 py-1 rounded-md text-sm cursor-pointer ${show === o.value ? "bg-zinc-950 text-zinc-100" : "text-zinc-400 hover:text-zinc-200"}`}
+                            type="button"
+                            aria-pressed={show === o.value}
+                            onClick={() => setShow(o.value)}
+                        >
+                            {o.label} <span className="text-zinc-500 tabular-nums">{count(o.value)}</span>
+                        </button>
+                    ))}
+                </div>
+            }
             {parlays.length === 0 ?
                 <p className="text-zinc-500 py-8 text-center">
-                    No parlays yet. Create one above, or check a prop in the <Link className="text-sky-400 hover:underline" to="/props">prop checker</Link> and add it straight to a new parlay.
+                    No saved bets yet. Check a prop in the <Link className="text-sky-400 hover:underline" to="/props">prop checker</Link> and
+                    save it as a single or add it to a parlay, or create an empty parlay above.
                 </p> :
-                // key with the odds: a reload with new odds resets the card's odds field
-                parlays.map((p) => <ParlayCard key={`${p.id}-${p.odds}`} parlay={p} onChange={load} />)
+                shown.length === 0 ?
+                    <p className="text-zinc-500 py-8 text-center">No {show === "single" ? "singles" : "parlays"} yet.</p> :
+                    // key with the odds: a reload with new odds resets the card's odds field
+                    shown.map((p) => <ParlayCard key={`${p.id}-${p.odds}`} parlay={p} onChange={load} />)
             }
         </div>
     )

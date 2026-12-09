@@ -35,7 +35,7 @@ function Header() {
                     to="/parlays"
                 >
                     <Layers size={16} />
-                    <span className="hidden sm:inline">Parlays</span>
+                    <span className="hidden sm:inline">My bets</span>
                 </NavLink>
                 <NavLink
                     className={({ isActive }) => `flex items-center gap-1.5 -ml-4 px-3 py-1.5 rounded-md hover:bg-zinc-800 hover:text-white ${isActive ? "bg-zinc-800 text-white" : "text-zinc-300"}`}

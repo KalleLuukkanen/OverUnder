@@ -110,6 +110,8 @@ app.post("/api/nba/players/:playerId/model-chance", wrap(nbaModelController.getM
 app.use("/api/parlays", parlayController.requireUser);
 app.get("/api/parlays", wrap(parlayController.getParlays));
 app.post("/api/parlays", wrap(parlayController.createParlay));
+// a single bet: one leg, saved in one step
+app.post("/api/parlays/singles", wrap(parlayController.createSingle));
 app.patch("/api/parlays/:parlayId", wrap(parlayController.updateParlay));
 app.delete("/api/parlays/:parlayId", wrap(parlayController.deleteParlay));
 app.post("/api/parlays/:parlayId/legs", wrap(parlayController.addLeg));

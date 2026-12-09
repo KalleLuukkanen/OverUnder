@@ -401,7 +401,7 @@ function ModelLegs({ model }: { model: LegsCalibration["model"] }) {
             </h3>
             {!model ?
                 <p className="text-sm text-zinc-500">
-                    No settled legs with a model chance yet. Player props added to a parlay now get one, and show up here once their game is played.
+                    No settled legs with a model chance yet. Player props saved as a single or in a parlay now get one, and show up here once their game is played.
                 </p> :
                 <>
                     {model.samples < FEW_LEGS &&
@@ -434,7 +434,7 @@ function ModelLegs({ model }: { model: LegsCalibration["model"] }) {
     )
 }
 
-// real settled parlay legs: how the estimates did and, for legs with odds, against the bookmaker
+// real settled bets (singles and parlay legs): how the estimates did and, for legs with odds, against the bookmaker
 function LegsSection({ legs, signedIn }: { legs: Calibration["legs"], signedIn: boolean }) {
 
     const [whose, setWhose] = useState<"all" | "mine">("all");
@@ -444,9 +444,9 @@ function LegsSection({ legs, signedIn }: { legs: Calibration["legs"], signedIn: 
         <section className="flex flex-col gap-5 bg-zinc-900 border border-zinc-800 rounded-xl p-4">
             <div className="flex flex-wrap items-center gap-3">
                 <div className="flex flex-col">
-                    <h2 className="text-lg font-semibold">Real parlay legs</h2>
+                    <h2 className="text-lg font-semibold">Real saved bets</h2>
                     <p className="text-sm text-zinc-500">
-                        Settled legs of every member's parlays, scored by their hit rate blend. Pushes and DNPs left out.
+                        Settled singles and parlay legs of every member, scored by their hit rate blend. Pushes and DNPs left out.
                     </p>
                 </div>
                 {signedIn &&
@@ -462,7 +462,7 @@ function LegsSection({ legs, signedIn }: { legs: Calibration["legs"], signedIn: 
             </div>
 
             {!data || data.samples === 0 ?
-                <p className="text-sm text-zinc-500">No settled legs yet. This fills up as parlay legs' games are played.</p> :
+                <p className="text-sm text-zinc-500">No settled legs yet. This fills up as saved bets' games are played.</p> :
                 <>
                     {data.samples < FEW_LEGS &&
                         <p className="text-sm text-amber-400">
@@ -526,7 +526,7 @@ function AccuracyPage() {
                 <h1 className="text-3xl font-bold">How accurate are we?</h1>
                 <p className="max-w-2xl text-zinc-400">
                     When the app says a bet has a 70% chance, it should hit about 70 times out of 100.
-                    This page checks that, on thousands of past games and on real parlay legs.
+                    This page checks that, on thousands of past games and on members' real bets.
                 </p>
             </div>
             {error && <p className="text-rose-400">{error}</p>}
