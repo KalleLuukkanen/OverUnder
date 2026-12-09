@@ -133,40 +133,30 @@ function GroupTable({ groups, selected, onSelect }: { groups: BacktestGroup[], s
     )
 }
 
-// the backtest: player props or team bets, one bet type at a time
+// the hit rate blend's backtest on team bets, one bet type at a time. Player props are left out
+// here: the ML model estimates them, and its section scores the blend next to it on the same bets
 function BacktestSection({ report }: { report: BacktestReport }) {
 
-    const [kind, setKind] = useState<"player" | "team">("player");
-    const [selected, setSelected] = useState("player");
+    const [selected, setSelected] = useState("team");
 
-    // only the bet types the app offers, with something tested
-    const offered = (g: BacktestGroup) => g.kind === "player" ? STATS.some((s) => s.value === g.key) : true;
-    const groups = [report.totals[kind], ...report.groups.filter((g) => g.kind === kind && offered(g) && g.samples > 0)];
+    // the team totals first, then every team market with something tested
+    const groups = [report.totals.team, ...report.groups.filter((g) => g.kind === "team" && g.samples > 0)];
     const group = groups.find((g) => g.key === selected) ?? groups[0];
-
-    const changeKind = (k: "player" | "team") => {
-        setKind(k);
-        setSelected(k);
-    };
 
     return (
         <section className="flex flex-col gap-5 bg-zinc-900 border border-zinc-800 rounded-xl p-4">
             <div className="flex flex-wrap items-center gap-3">
                 <div className="flex flex-col">
-                    <h2 className="text-lg font-semibold">Backtest on past seasons</h2>
+                    <h2 className="text-lg font-semibold">Team bets: backtest on past seasons</h2>
                     <p className="text-sm text-zinc-500">
                         {report.seasons.join(", ")} · run {new Date(report.created_at).toLocaleDateString()} · estimator {report.model.name}
                     </p>
                 </div>
-                <div className="ml-auto">
-                    <Segmented
-                        label="Bet kind"
-                        value={kind}
-                        options={[{ value: "player", label: "Player props" }, { value: "team", label: "Team bets" }]}
-                        onChange={changeKind}
-                    />
-                </div>
             </div>
+            <p className="max-w-3xl text-sm text-zinc-400">
+                Team bets (moneyline, spread, totals) are estimated by blending the team's hit rates over the last 10 games,
+                the season and against the opponent. The same blend is the fallback for player props when the model has no answer.
+            </p>
 
             <label className="flex flex-col gap-1 w-full sm:w-72">
                 <span className="text-xs font-medium uppercase tracking-wide text-zinc-400">Bet type</span>
@@ -342,7 +332,7 @@ function ModelSection({ report }: { report: ModelReport }) {
     return (
         <section className="flex flex-col gap-5 bg-zinc-900 border border-zinc-800 rounded-xl p-4">
             <div className="flex flex-col">
-                <h2 className="text-lg font-semibold">ML model vs {report.compare_to}</h2>
+                <h2 className="text-lg font-semibold">Player props: ML model vs {report.compare_to}</h2>
                 <p className="text-sm text-zinc-500">
                     {season} · run {new Date(report.created_at).toLocaleDateString()} · model {report.model.name}
                 </p>
@@ -543,12 +533,12 @@ function AccuracyPage() {
             {!calibration && !error && <Loading />}
             {calibration &&
                 <>
+                    {calibration.model && <ModelSection report={calibration.model} />}
+                    <LiveSection live={calibration.live} />
                     {calibration.backtest ?
                         <BacktestSection report={calibration.backtest} /> :
                         <p className="text-zinc-500">The backtest hasn't been run yet.</p>
                     }
-                    {calibration.model && <ModelSection report={calibration.model} />}
-                    <LiveSection live={calibration.live} />
                     <LegsSection legs={calibration.legs} signedIn={signedIn} />
                 </>
             }
