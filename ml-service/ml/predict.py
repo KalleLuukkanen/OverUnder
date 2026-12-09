@@ -52,6 +52,28 @@ def data_freshness() -> dict:
     return {"missing_games": missing, "latest_box_score": latest}
 
 
+# a fingerprint of everything the next-game features are built from, cheap to read (~50 ms):
+# - games: the schedule from 30 days back on, with start times and scores (new games, results, moved games)
+# - box_scores: how many box score rows those games have (the sync's new box scores)
+# - rosters: every player's team (trades and signings change whose next game is whose)
+# if none of these changed since the last build, building again would give the same table
+DATA_VERSION_SQL = """
+    SELECT
+        (SELECT md5(string_agg(id || coalesce(start_time::text, '') || coalesce(home_score::text, ''), ',' ORDER BY id))
+            FROM nba_game WHERE game_date >= current_date - 30) AS games,
+        (SELECT count(*) FROM nba_player_game pg JOIN nba_game g ON g.id = pg.game_id
+            WHERE g.game_date >= current_date - 30) AS box_scores,
+        (SELECT md5(string_agg(id || ':' || coalesce(team_id::text, ''), ',' ORDER BY id))
+            FROM nba_player) AS rosters
+"""
+
+
+# the data's fingerprint as a tuple, compared with the one of the last build
+def data_version() -> tuple:
+    with psycopg.connect() as conn:
+        return tuple(conn.execute(DATA_VERSION_SQL).fetchone())
+
+
 # the names for the who's-out toggle
 NAMES_SQL = "SELECT id AS player_id, name FROM nba_player"
 

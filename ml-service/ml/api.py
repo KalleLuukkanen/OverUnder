@@ -23,11 +23,16 @@ from scipy.stats import nbinom
 from ml.evaluate import ALPHAS_FILE, nbinom_params
 from ml.features import ABSENCE_FEATURES, AVG_COLS, RETURN_FEATURES, ROTATION_MINUTES, absence_values
 from ml.log import log_predictions
-from ml.predict import data_freshness, next_game_features
+from ml.predict import data_freshness, data_version, next_game_features
 from ml.train import FEATURES, LIVE_TARGETS, MODEL_DIR, MODEL_NAME
 
-# the next-game features are rebuilt once an hour, the daily sync's new games get in within an hour
-REFRESH_SECONDS = 60 * 60
+# every 5 minutes the data's fingerprint is checked (one small query), and the next-game features are
+# rebuilt only when it changed: the sync's new games and box scores get in within 5 minutes
+CHECK_SECONDS = 5 * 60
+# and rebuilt anyway this often, a safety net (e.g. the prediction log's "today and tomorrow" moving on)
+REBUILD_SECONDS = 6 * 60 * 60
+# a failed check or build (e.g. the database restarting) is tried again after this
+RETRY_SECONDS = 60
 
 app = FastAPI(title="OverUnder ML")
 
@@ -53,16 +58,26 @@ _rotation = None
 _freshness = None
 
 
-# builds the features right away and then once an hour, in a background thread
+# builds the features right away, then again whenever the data changed (or 6 hours passed), in a background thread
 # requests only read the latest table, so none of them waits for a build (a few seconds, longer while the sync writes)
+# a check in the middle of the sync's writes builds from half the new data, but the fingerprint changes
+# again when the sync is done, so the next check builds once more with all of it
 def refresh_loop():
     global _table, _rotation, _freshness
+    built_version = None   # the fingerprint the current table was built from, None = nothing built yet
+    built_at = 0.0         # when it was built (time.monotonic)
     while True:
         try:
+            version = data_version()
+            if version == built_version and time.monotonic() - built_at < REBUILD_SECONDS:
+                time.sleep(CHECK_SECONDS)   # nothing new: the table is still right
+                continue
             _freshness = data_freshness()
             # swapping whole tables at once: a request never sees half of one
-            # (a request between these two lines may pair a new table with the old rotation, for an hour-old roster)
+            # (a request between these two lines may pair a new table with the old rotation, for a moment)
             _table, _rotation = next_game_features()
+            # the fingerprint read before the build: anything written during the build changes it, so it's built again
+            built_version, built_at = version, time.monotonic()
             print(f"next-game features built: {len(_table)} players, data {_freshness}")
             # the live track record: today's and tomorrow's predictions, not while the data is behind
             # (a failed log is printed but doesn't stop the API from answering)
@@ -74,9 +89,9 @@ def refresh_loop():
         except Exception as e:
             # e.g. the database is restarting: keep the old table and try again in a minute
             print(f"building the next-game features failed: {e}")
-            time.sleep(60)
+            time.sleep(RETRY_SECONDS)
             continue
-        time.sleep(REFRESH_SECONDS)
+        time.sleep(CHECK_SECONDS)
 
 
 # daemon = the thread stops with the service
