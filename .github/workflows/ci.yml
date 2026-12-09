@@ -1,0 +1,110 @@
+# CI: every push to main and every pull request is checked on GitHub's machines, four jobs in parallel.
+# A red cross on the commit = one of them failed; the job's log shows which step and why.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# a newer push to the same branch cancels the run still going for the older one
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# the jobs only read the code
+permissions:
+  contents: read
+
+jobs:
+  # React app: types and production build, lint, tests (Vitest + Testing Library in jsdom)
+  client:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22            # the same Node as the Docker images (node:22-alpine)
+          cache: npm                  # npm's downloads kept between runs, keyed by the lockfile
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci                   # exactly the versions in package-lock.json
+      - run: npm run build            # tsc -b (typecheck) + vite build
+      - run: npm run lint             # oxlint
+      - run: npx vitest run
+
+  # Express API: types and tests (Vitest, no database: grading, parlay rules, estimate, ml-api client)
+  server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  # ML service: pytest on made-up box scores (features, absences / returns, evaluation helpers)
+  ml:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ml-service
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"      # the same Python as the Docker image (python:3.12-slim)
+          cache: pip
+          cache-dependency-path: ml-service/requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest
+
+  # database migrations: every Flyway migration applied in order to an empty Postgres,
+  # so a broken SQL file fails here and not on the real database
+  migrations:
+    runs-on: ubuntu-latest
+    services:
+      # a throwaway database for this job only, the same Postgres version as compose.yaml
+      postgres:
+        image: postgres:17.5
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports:
+          - 5432:5432
+        # the job waits until Postgres accepts connections
+        options: >-
+          --health-cmd "pg_isready -U ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Flyway migrate
+        run: >-
+          docker run --rm --network host
+          -v "$PWD/database-migrations:/flyway/db/migration:ro"
+          -e FLYWAY_URL=jdbc:postgresql://localhost:5432/ci
+          -e FLYWAY_USER=ci
+          -e FLYWAY_PASSWORD=ci
+          flyway/flyway:11.10 migrate
+      - name: Flyway validate
+        # the applied migrations match the files (nothing edited after it was applied)
+        run: >-
+          docker run --rm --network host
+          -v "$PWD/database-migrations:/flyway/db/migration:ro"
+          -e FLYWAY_URL=jdbc:postgresql://localhost:5432/ci
+          -e FLYWAY_USER=ci
+          -e FLYWAY_PASSWORD=ci
+          flyway/flyway:11.10 validate
