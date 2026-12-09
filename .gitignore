@@ -7,3 +7,6 @@ __pycache__/
 
 # trained ML models, rebuilt with python -m ml.train
 ml-service/models/
+
+# pytest
+.pytest_cache/

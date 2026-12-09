@@ -1,0 +1,3 @@
+# for the tests only (pytest), not in the Docker images: pip install -r requirements-dev.txt
+-r requirements.txt
+pytest==8.3.4

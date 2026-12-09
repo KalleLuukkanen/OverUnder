@@ -47,7 +47,7 @@ def games_in_window(df: pd.DataFrame, start_year: pd.Series) -> np.ndarray:
 
 
 # the tested lines for each last 20 average: rounded down to x.5, and one step below and above it
-# step = 20% of the average, at least 1 (pts 22 -> 21.5 / 17.5 / 25.5); shape (averages, 3)
+# step = 20% of the average, at least 1 (pts 22 -> 18.5 / 22.5 / 26.5); shape (averages, 3)
 # the backtest and the live prediction log (ml.log) both use it
 def bet_lines(avg: np.ndarray) -> np.ndarray:
     step = np.maximum(1, np.floor(avg * 0.2 + 0.5))  # floor(x + 0.5) = JS Math.round, numpy's round goes to even
