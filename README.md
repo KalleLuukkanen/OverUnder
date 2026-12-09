@@ -1,5 +1,7 @@
 # OverUnder
 
+[![CI](https://github.com/KalleLuukkanen/OverUnder/actions/workflows/ci.yml/badge.svg)](https://github.com/KalleLuukkanen/OverUnder/actions/workflows/ci.yml)
+
 ## Description
 
 OverUnder is a general sports site, which includes information about your favorite sports. What makes it special, is the prop checker, to check the probabilities of a bet before you make it. This is a work in progress, so new features are being implemented constantly. 
@@ -7,11 +9,12 @@ OverUnder is a general sports site, which includes information about your favori
 ## Stack
 
 - **Client:** React 19, TypeScript, Vite, Tailwind CSS v4, React Router, lucide-react icons. Tested with Vitest and Testing Library, linted with oxlint.
-- **Server:** Node.js 22, Express, TypeScript run with tsx, postgres.js for queries.
+- **Server:** Node.js 22, Express, TypeScript run with tsx, postgres.js for queries. Tested with Vitest.
 - **Auth:** Better Auth with email and password, stored in Postgres through Kysely.
 - **Database:** PostgreSQL 17, with migrations run by Flyway.
 - **Data collector:** Python 3.12 with kagglehub and psycopg. It loads NBA box scores and schedules from Kaggle and syncs the current season daily.
-- **Infrastructure:** Docker Compose runs every service.
+- **ML service:** Python 3.12, pandas and LightGBM, one model per stat that predicts a player's next game, served to the server by a FastAPI service. Tested with pytest.
+- **Infrastructure:** Docker Compose runs every service. GitHub Actions runs the checks on every push.
 
 ## Screenshots
 
@@ -119,4 +122,23 @@ Go to http://localhost:5173. Sign up for an account to use past seasons and parl
 ```bash
 docker compose stop     # stop the app, keep the data (start again with docker compose up -d)
 docker compose down -v  # remove the containers and delete the database
+```
+
+## Tests
+
+Every push to `main` and every pull request runs [CI](.github/workflows/ci.yml) on GitHub Actions, four jobs in parallel:
+
+| Job | What it checks |
+|---|---|
+| client | typecheck and production build, oxlint, Vitest + Testing Library (parlay chances, leg labels, the who's-out toggle, saving bets) |
+| server | typecheck, Vitest (grading of bets, the same-game parlay rules, the hit rate estimate, calibration scoring, the ML API client) |
+| ml | pytest on made-up box scores (features never use the game's own result, teammates out / back from injury, evaluation helpers) |
+| migrations | every Flyway migration applied to an empty Postgres, then validated |
+
+None of the tests need the database or the trained models. To run them locally:
+
+```bash
+cd client && npx vitest run    # or npm test for watch mode
+cd server && npm test
+docker compose run --rm ml sh -c "pip install -q -r requirements-dev.txt && python -m pytest"
 ```
