@@ -39,25 +39,41 @@ The design docs are in [docs/design](docs/design/README.md):
 - [Data model](docs/design/data-model.md): ER diagrams of the schema
 - [Decision records](docs/design/adr/README.md): why LightGBM, why grade on read, why singles are a parlay kind, and more
 
-## Screenshots
+## A few screenshots
 
 - Homepage:
 
-![OverUnder Home Page / Prop Checker](docs/screenshots/homepage-1.png)
-![OverUnder Home Page 2](docs/screenshots/homepage-2.png)
+![OverUnder Home Page](docs/screenshots/homepage.png)
 
-- Parlays page:
-![OverUnder Parlays](docs/screenshots/parlays.png)
+- Prop checker:
 
-- Nba page:
-![OverUnder NBA](docs/screenshots/nba-page.png)
+![OverUnder Prop Checker](docs/screenshots/propchecker.png)
+
+- My bets page:
+
+![OverUnder My bets](docs/screenshots/betspage.png)
+
+- Accuracy page:
+
+![OverUnder Accuracy](docs/screenshots/accuracypage.png)
+
+- Stats page:
+
+![OverUnder Stats](docs/screenshots/statspage.png)
 
 - Game page:
+
 ![OverUnder Game Page](docs/screenshots/gamepage.png)
 
 - Player page:
-![OverUnder Player Page](docs/screenshots/playerpage-1.png)
-![OverUnder Player Page 2](docs/screenshots/playerpage-2.png)
+
+![OverUnder Player Page](docs/screenshots/playerpage.png)
+
+- User page:
+
+![OverUnder User Page](docs/screenshots/userpage.png)
+
+
 
 ## Running locally
 
