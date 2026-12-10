@@ -16,6 +16,29 @@ OverUnder is a general sports site, which includes information about your favori
 - **ML service:** Python 3.12, pandas and LightGBM, one model per stat that predicts a player's next game, served to the server by a FastAPI service. Tested with pytest.
 - **Infrastructure:** Docker Compose runs every service. GitHub Actions runs the checks on every push.
 
+## Design
+
+```mermaid
+flowchart LR
+    browser(["Browser"]) --> client["client<br/>React"]
+    client -- "REST" --> server["server<br/>Express"]
+    server -- "SQL" --> db[("PostgreSQL")]
+    server -- "model chance" --> mlapi["ml-api<br/>FastAPI + LightGBM"]
+    mlapi -- "SQL" --> db
+    sync["nba-sync<br/>daily"] -- "upserts" --> db
+    sync --> kaggle[("Kaggle dataset")]
+```
+
+The services share data only through Postgres. The one direct call is the server asking ml-api for
+a player prop's chance, and the app keeps working with hit rates when the model is unavailable.
+
+The design docs are in [docs/design](docs/design/README.md):
+
+- [Architecture](docs/design/architecture.md): C4 context and container diagrams
+- [Prediction flow](docs/design/prediction-flow.md): sequence diagrams from the daily sync to a graded bet
+- [Data model](docs/design/data-model.md): ER diagrams of the schema
+- [Decision records](docs/design/adr/README.md): why LightGBM, why grade on read, why singles are a parlay kind, and more
+
 ## Screenshots
 
 - Homepage:
