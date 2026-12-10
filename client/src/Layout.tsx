@@ -1,5 +1,6 @@
 import { Outlet } from "react-router-dom";
 import Header from "./components/Header";
+import Footer from "./components/Footer";
 import { LeagueProvider } from "./context/LeagueContext";
 
 export default function Layout() {
@@ -11,6 +12,8 @@ export default function Layout() {
                 <main className="flex-1 w-full max-w-7xl mx-auto px-4 py-6">
                     <Outlet />
                 </main>
+                {/* the disclaimer on every page, at the bottom (min-h-screen + flex-1 on main keeps it down on short pages) */}
+                <Footer />
             </div>
         </LeagueProvider>
     )
