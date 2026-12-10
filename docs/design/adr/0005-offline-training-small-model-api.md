@@ -48,5 +48,6 @@ pipeline in TypeScript, and two copies of the features would drift apart.
   its trees.
 - The app works without the model. If ml-api is down or starting, player props fall back to hit
   rates.
-- There's one more service to run and watch, and a model file has to be available before ml-api can
-  start.
+- There's one more service to run and watch. The model files aren't in git, so a fresh clone has
+  none. *Update 2026-12-10:* ml-api now starts without them and answers 503 ("hasn't been trained
+  yet") until they're trained, so training is an optional step when running the app locally.

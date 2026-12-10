@@ -115,6 +115,7 @@ This starts the following:
 - the server at http://localhost:8000
 - the client at http://localhost:5173
 - a daily sync of the current NBA season
+- the ML service (ml-api), which gives model chances once a model has been trained (step 5)
 
 ### 4. Load NBA data
 
@@ -136,7 +137,33 @@ The full backfill takes a while. To load only specific seasons, run:
 docker compose run --rm nba-ingest python -m collectors.nba_collector --seasons 2024-25 2025-26
 ```
 
-### 5. Open the app
+### 5. Train the model (optional)
+
+The app works without this step. Every player prop then shows its hit rates, and the model card says
+the model hasn't been trained yet. The trained models aren't in git, so to get the model's chances
+you train them yourself.
+
+Training uses the seasons from 2016-17 on, so load those first (this takes a while):
+
+```bash
+docker compose run --rm nba-ingest python -m collectors.nba_collector --since 2016-17
+```
+
+Then train a model per stat, fit their spreads and save a backtest for the accuracy page, and restart
+ml-api so it loads them:
+
+```bash
+docker compose stop client server nba-sync ml-api  # free memory, training needs about 1.5 GB
+docker compose run --rm ml python -m ml.train
+docker compose run --rm ml python -m ml.evaluate
+docker compose up -d
+```
+
+With plenty of memory you can skip stopping the app. The models are
+saved in `ml-service/models/` and stay there until you train again. See the
+[prediction flow](docs/design/prediction-flow.md#training-manual-offline) for what the steps do.
+
+### 6. Open the app
 
 Go to http://localhost:5173. Sign up for an account to use past seasons and parlays.
 

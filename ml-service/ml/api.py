@@ -11,19 +11,17 @@ Step 6: the models as a small web API. The Express server asks it for a prop's c
       -> the same with a teammate out for long (long_out) playing again (models with the back_* features)
 """
 
-import json
 import math
 import threading
 import time
 
-import lightgbm as lgb
 from fastapi import FastAPI, HTTPException, Query
 from scipy.stats import nbinom
 
 from ml.evaluate import ALPHAS_FILE, nbinom_params
 from ml.features import ABSENCE_FEATURES, AVG_COLS, RETURN_FEATURES, ROTATION_MINUTES, absence_values
 from ml.log import log_predictions
-from ml.predict import data_freshness, data_version, next_game_features
+from ml.predict import data_freshness, data_version, load_models, next_game_features
 from ml.train import FEATURES, LIVE_TARGETS, MODEL_DIR, MODEL_NAME
 
 # every 5 minutes the data's fingerprint is checked (one small query), and the next-game features are
@@ -48,8 +46,10 @@ def parse_ids(value: str) -> set[int]:
 
 
 # the trained models and their spreads, loaded once when the service starts
-MODELS = {t: lgb.Booster(model_file=str(MODEL_DIR / f"{t}.txt")) for t in LIVE_TARGETS}
-ALPHAS = json.loads(ALPHAS_FILE.read_text())
+# none trained yet (models/ isn't in git): the service still runs and answers 503, the app uses the hit rates
+MODELS, ALPHAS = load_models(MODEL_DIR, ALPHAS_FILE, LIVE_TARGETS)
+if not MODELS:
+    print(f"no trained models in {MODEL_DIR}: run python -m ml.train and python -m ml.evaluate, then restart ml-api")
 
 # the latest next-game features and each team's rotation for that game, None until the first build is done
 _table = None
@@ -95,7 +95,9 @@ def refresh_loop():
 
 
 # daemon = the thread stops with the service
-threading.Thread(target=refresh_loop, daemon=True).start()
+# without models there's nothing to build the features for (it would only use memory and the database)
+if MODELS:
+    threading.Thread(target=refresh_loop, daemon=True).start()
 
 
 @app.get("/health")
@@ -110,6 +112,9 @@ def health():
 # back = long-term absentees the user says play again (only for a model with the back_* features)
 def chance(player_id: int, stat: str, line: float = Query(ge=0, le=300),
            out: str | None = Query(None, pattern=IDS), back: str | None = Query(None, pattern=IDS)):
+    # checked before the stat: with nothing trained, every stat would say "no model for this stat"
+    if not MODELS:
+        raise HTTPException(503, "The model hasn't been trained yet")
     if stat not in MODELS:
         raise HTTPException(404, "No model for this stat yet")
     table, rotation, freshness = _table, _rotation, _freshness

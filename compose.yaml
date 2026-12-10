@@ -82,7 +82,8 @@ services:
     command: python -m ml.explore
 
   # the models as a web API for the server (step 6), starts with `docker compose up`
-  # needs trained models: docker compose run --rm ml python -m ml.train, then ml.evaluate (alphas)
+  # starts without trained models too (answers 503, the app uses the hit rates); to train them:
+  # docker compose run --rm ml python -m ml.train, then ml.evaluate (alphas), then restart ml-api
   # not published to the host, only the server calls it at http://ml-api:8001
   ml-api:
     build: ml-service

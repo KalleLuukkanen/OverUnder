@@ -6,6 +6,10 @@ as in training fills it in. Every feature uses shift(1), so that row sees exactl
     python -m ml.predict   # prints a few players' next games and features to check by hand
 """
 
+import json
+from pathlib import Path
+
+import lightgbm as lgb
 import psycopg
 import pandas as pd
 
@@ -42,6 +46,20 @@ FRESHNESS_SQL = """
             WHERE g.game_date >= current_date - 400
                 AND EXISTS (SELECT 1 FROM nba_player_game pg WHERE pg.game_id = g.id)) AS latest
 """
+
+
+# the trained models and their spreads (alphas) for the given stats, as {stat: Booster} and {stat: alpha}
+# only stats with both a model file and a spread are loaded: a model without its spread can't give a chance
+# nothing trained yet (a fresh clone: models/ isn't in git) = two empty dicts, not an error,
+# so the API can start and say the model isn't trained instead of crashing in a restart loop
+def load_models(model_dir: Path, alphas_file: Path, targets: list[str]) -> tuple[dict, dict]:
+    alphas = json.loads(alphas_file.read_text()) if alphas_file.exists() else {}
+    models = {
+        t: lgb.Booster(model_file=str(model_dir / f"{t}.txt"))
+        for t in targets
+        if (model_dir / f"{t}.txt").exists() and t in alphas
+    }
+    return models, {t: alphas[t] for t in models}
 
 
 # how many recent games are missing their box scores, and the newest box score date (None if none)
